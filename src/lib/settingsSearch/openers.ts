@@ -82,7 +82,7 @@ const openTab = async(
  */
 const SECTION_OPENERS: {[sectionId: string]: SectionOpener} = {
   // a search result found before the server's answer: it says so instead of opening an empty screen
-  AppLanguageTab: (slider, middleware) => withLanguageScreen((offered) => {
+  AppLanguageTab: (slider, middleware) => withLanguageScreen(undefined, (offered) => {
     if(!offered) {
       showFeatureUnavailableToast();
       return;

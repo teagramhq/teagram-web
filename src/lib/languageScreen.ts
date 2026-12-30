@@ -21,6 +21,7 @@ export const getWebLanguages = (): Promise<LangPackLanguage[]> => {
     if(err.type === 'LANG_PACK_INVALID') return [];
     // * the tab switched accounts meanwhile: nothing was learnt
     if(err.type === 'MIDDLEWARE') throw err;
+    console.error('the language list could not be asked for', err);
     // * a list that could not be asked for says nothing about the server, so the entry stays
     setHasWebLanguages(true);
     // * the cache keeps a refused request: forget it, so that the next one asks again
@@ -33,15 +34,17 @@ export const getWebLanguages = (): Promise<LangPackLanguage[]> => {
   });
 };
 
-export const isTranslationOn = () => useAppConfig()?.translations_manual_enabled === 'enabled';
+export const isTranslationOn = (appConfig = useAppConfig()) => appConfig?.translations_manual_enabled === 'enabled';
 
 /** The switch for translating whole chats, a part of the translation switches */
-export const isChatTranslationOn = () => isTranslationOn() && useAppConfig()?.translations_auto_enabled === 'enabled';
+export const isChatTranslationOn = (appConfig = useAppConfig()) => isTranslationOn(appConfig) && appConfig.translations_auto_enabled === 'enabled';
+
+const TRANSLATION_CONTROLS = ['TranslateMessages', 'ShowTranslateButton', 'DoNotTranslate', 'ShowTranslateChatButton'];
 
 /** Whether `key` names a translation control of the screen that the server leaves out */
-export const isTranslationControlMissing = (key: string) => {
-  if(key === 'ShowTranslateChatButton') return !isChatTranslationOn();
-  return ['TranslateMessages', 'ShowTranslateButton', 'DoNotTranslate'].includes(key) && !isTranslationOn();
+export const isTranslationControlMissing = (key: string, appConfig = useAppConfig()) => {
+  if(!TRANSLATION_CONTROLS.includes(key)) return false;
+  return !(key === 'ShowTranslateChatButton' ? isChatTranslationOn(appConfig) : isTranslationOn(appConfig));
 };
 
 /** For the views that lead to the screen: whether to show the way there, asked as they are set up */
@@ -52,13 +55,21 @@ export const useLanguageScreenOffered = () => {
 };
 
 /**
- * Runs `then` with whether the screen has anything to show, for a way to it that has to ask first.
- * Nothing runs once the tab has left the account that asked.
+ * Runs `then` with whether the screen has what a way to it leads to: `control`, where it names one of
+ * the translation controls, or else anything at all. The app config is waited for, as a link can come
+ * before it is in. Nothing runs once the tab has left the account that asked.
  */
-export const withLanguageScreen = (then: (offered: boolean) => unknown) => {
+export const withLanguageScreen = (control: string, then: (offered: boolean) => unknown) => {
   const session = getAccountSession();
-  const offered = isTranslationOn() ?
-    Promise.resolve(true) :
-    getWebLanguages().then((languages) => !!languages.length, () => true);
-  return offered.then((offered) => isSessionLeaving(session) ? undefined : then(offered));
+  const managers = bindManagersToSession(rootScope.managers);
+  return Promise.resolve(managers.apiManager.getAppConfig())
+  .catch((err: {type?: string}) => {
+    if(err.type !== 'MIDDLEWARE') console.error('no app config for the Language screen', err);
+    return useAppConfig();
+  })
+  .then((appConfig) => {
+    if(TRANSLATION_CONTROLS.includes(control)) return !isTranslationControlMissing(control, appConfig);
+    return isTranslationOn(appConfig) || getWebLanguages().then((languages) => !!languages.length, () => true);
+  })
+  .then((offered) => isSessionLeaving(session) ? undefined : then(offered));
 };

@@ -1,3 +1,5 @@
+import {readdirSync, readFileSync} from 'fs';
+import {join} from 'path';
 import {afterEach, expect, it, vi} from 'vitest';
 import {render} from 'solid-js/web';
 import '@helpers/peerIdPolyfill';
@@ -61,7 +63,6 @@ vi.mock('@components/emoticonsDropdown/tabs/SuperStickerRenderer', () => ({
 
 import MediaEditorStickersTab from '@components/mediaEditor/tabs/stickersTab';
 import StickersTab from '@components/emoticonsDropdown/tabs/stickers';
-import {AppStickersManager} from '@appManagers/appStickersManager';
 
 let dispose: VoidFunction;
 
@@ -104,11 +105,16 @@ it('the sticker panel has no Recent or Favorites group', async() => {
   expect(tab.container.textContent).not.toContain('FavoriteStickers');
 });
 
-it('nothing can send the refused sticker methods', () => {
-  const manager = AppStickersManager.prototype as any;
+// * a request names its method, whichever way it is made: through a manager or straight from a screen
+it('no source names a refused sticker method', () => {
+  const sources = (dir: string): string[] => readdirSync(dir, {withFileTypes: true}).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if(entry.isDirectory()) return entry.name === 'tests' ? [] : sources(path);
+    return /\.tsx?$/.test(entry.name) ? [path] : [];
+  });
+  // * the generated schema knows every method of the protocol
+  const generated = ['src/layer.d.ts', 'src/lib/mtproto/schema.ts'];
+  const refused = /['"`]messages\.(saveRecentSticker|faveSticker|getRecentStickers|getFavedStickers)['"`]/;
 
-  expect(manager.saveRecentSticker).toBeUndefined();
-  expect(manager.faveSticker).toBeUndefined();
-  expect(manager.getRecentStickers).toBeUndefined();
-  expect(manager.getFavedStickers).toBeUndefined();
+  expect(sources('src').filter((path) => !generated.includes(path) && refused.test(readFileSync(path, 'utf8')))).toEqual([]);
 });

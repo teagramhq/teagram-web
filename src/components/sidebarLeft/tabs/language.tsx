@@ -103,8 +103,7 @@ const LanguageListSection = () => {
     let langs1: LangPackLanguage[];
     try {
       langs1 = await getWebLanguages();
-    } catch(err) {
-      console.error('language list failed', err);
+    } catch{
       const [message, retry] = await Promise.all([
         wordString('Teagram.Language.ListFailed'),
         wordString('Teagram.Server.TryAgain')

@@ -176,6 +176,8 @@ it('a language list that failed to load offers a retry, worded though the kept p
 
   try {
     const container = await show(() => <Language />);
+    // * a failure is never silent
+    expect(console.error).toHaveBeenCalledWith(expect.any(String), {type: 'INTERNAL'});
 
     await vi.waitFor(() => expect(retryButton(container)).toBeDefined());
     expect(container.textContent).toContain('Couldn\'t load the languages.');

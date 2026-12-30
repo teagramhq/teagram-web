@@ -12,7 +12,6 @@ import SendMenu from '@components/chat/sendContextMenu';
 import DialogsSelection from '@components/dialogsSelection';
 import {AppPeersManager} from '@appManagers/appPeersManager';
 import showGiftLinkPopup from '@components/popups/giftLink';
-import {setAppStateSilent} from '@stores/appState';
 import {setAccountSwitchingTo, setCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import deferredPromise from '@helpers/cancellablePromise';
 import {openSettingsDeepLink} from '@lib/settingsSearch/navigate';
@@ -208,7 +207,15 @@ describe('a link to something the server does not have says so, and asks the ser
     return Promise.resolve({});
   }});
 
+  let managers: typeof rootScope.managers;
+  afterAll(() => {
+    rootScope.managers = managers;
+  });
+
   beforeAll(() => {
+    // * the Language links ask for the app config before they answer
+    managers = rootScope.managers;
+    rootScope.managers = {apiManager: {getAppConfig: async() => ({}), invokeApiCacheable: async(): Promise<unknown[]> => []}} as any;
     internalLinkProcessor.construct({apiManager: {getConfig: async() => ({})}} as any);
     (internalLinkProcessor as any).managers = new Proxy({}, {get: (_, name: string) => manager(name)});
   });
@@ -257,13 +264,44 @@ describe('a link to something the server does not have says so, and asks the ser
     expectUnavailable();
   });
 
-  // * copied from a search result of a translation control, while there is a list but no translation
-  test.each(['TranslateMessages', 'ShowTranslateButton', 'DoNotTranslate', 'ShowTranslateChatButton'])('tg://settings/language?highlight=%s with translation off', async(highlight) => {
+  // * the app config can still be on its way when a link arrives, so it is the one asked
+  const useServer = async(appConfig: object, run: () => unknown) => {
     const previous = rootScope.managers;
-    rootScope.managers = {apiManager: {invokeApiCacheable: async() => [{lang_code: 'en'}]}} as any;
-    await mocks.anchors.settings({pathnameParams: ['language'], uriParams: {highlight}});
+    rootScope.managers = {apiManager: {getAppConfig: async() => appConfig, invokeApiCacheable: async() => [{lang_code: 'en'}], clearCache: async() => {}}} as any;
+    await run();
     rootScope.managers = previous;
+  };
+
+  const manual = {translations_manual_enabled: 'enabled'};
+  const whole = {...manual, translations_auto_enabled: 'enabled'};
+
+  test.each([
+    ['language/show-button', undefined, {}],
+    ['language/do-not-translate', undefined, {}],
+    ['language/translate-chats', undefined, manual],
+    ['language', 'TranslateMessages', {}],
+    ['language', 'ShowTranslateButton', {}],
+    ['language', 'DoNotTranslate', {}],
+    ['language', 'ShowTranslateChatButton', {}],
+    ['language', 'ShowTranslateChatButton', manual]
+  ])('tg://settings/%s (highlight: %s) opens nothing on a server with %o', async(path, highlight, appConfig) => {
+    vi.mocked(openSettingsDeepLink).mockClear();
+    await useServer(appConfig, () => mocks.anchors.settings({pathnameParams: path.split('/'), uriParams: {highlight}}));
     expectUnavailable();
+    expect(openSettingsDeepLink).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['language/show-button', undefined, manual],
+    ['language/do-not-translate', undefined, manual],
+    ['language/translate-chats', undefined, whole],
+    ['language', 'ShowTranslateChatButton', whole],
+    ['language', undefined, {}]
+  ])('tg://settings/%s (highlight: %s) opens on a server with %o, known only once its config is in', async(path, highlight, appConfig) => {
+    vi.mocked(openSettingsDeepLink).mockClear();
+    await useServer(appConfig, () => mocks.anchors.settings({pathnameParams: path.split('/'), uriParams: {highlight}}));
+    expect(featureUnavailable).not.toHaveBeenCalled();
+    expect(openSettingsDeepLink).toHaveBeenCalledWith(path, highlight, expect.anything());
   });
 
   // * the account the link was opened on is gone before the server answers
@@ -272,9 +310,11 @@ describe('a link to something the server does not have says so, and asks the ser
     ['the answer still arrives', (answer: any) => answer.resolve([]), () => setAccountSwitchingTo(2)]
   ])('tg://settings/language does nothing after a switch of account: %s', async(_, settle, leave) => {
     const previous = rootScope.managers;
+    vi.mocked(openSettingsDeepLink).mockClear();
     const answer = deferredPromise<unknown[]>();
-    rootScope.managers = {apiManager: {invokeApiCacheable: () => answer, clearCache: async() => {}}} as any;
+    rootScope.managers = {apiManager: {getAppConfig: async() => ({}), invokeApiCacheable: () => answer, clearCache: async() => {}}} as any;
     const opened = mocks.anchors.settings({pathnameParams: ['language'], uriParams: {}});
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     leave();
     settle(answer);
@@ -285,14 +325,6 @@ describe('a link to something the server does not have says so, and asks the ser
     rootScope.managers = previous;
     expect(featureUnavailable).not.toHaveBeenCalled();
     expect(openSettingsDeepLink).not.toHaveBeenCalled();
-  });
-
-  // * translating a chat as it comes is a switch of its own on the server
-  test('tg://settings/language/translate-chats with only translation by hand', async() => {
-    setAppStateSilent('appConfig', {translations_manual_enabled: 'enabled'} as any);
-    await mocks.anchors.settings({pathnameParams: ['language', 'translate-chats'], uriParams: {}});
-    setAppStateSilent('appConfig', {} as any);
-    expectUnavailable();
   });
 
   test.each([

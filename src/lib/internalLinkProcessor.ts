@@ -6,7 +6,7 @@ import showStickersPopup from '@components/popups/stickers';
 import {toastNew, hideToast} from '@components/toast';
 import showFeatureUnavailableToast from '@components/featureUnavailableToast';
 import removedSettingsLinks from '../scripts/in/removed-settings-links.json';
-import {isChatTranslationOn, isTranslationControlMissing, isTranslationOn, withLanguageScreen} from '@lib/languageScreen';
+import {withLanguageScreen} from '@lib/languageScreen';
 import {MOUNT_CLASS_TO} from '@config/debug';
 import addAnchorListener, {listenForMaskedAnchorAuxClicks} from '@helpers/addAnchorListener';
 import assumeType from '@helpers/assumeType';
@@ -852,17 +852,17 @@ export class InternalLinkProcessor {
         switch(path) {
           // the Language screen follows the server (see @lib/languageScreen)
           case 'language':
-            // * a link to one of the translation controls needs that control, not only the list
-            if(isTranslationControlMissing(uriParams.highlight)) {
-              return showFeatureUnavailableToast();
-            }
-
-            return withLanguageScreen((offered) => offered ? openSettingsPath() : showFeatureUnavailableToast());
           case 'language/show-button':
           case 'language/do-not-translate':
-            return isTranslationOn() ? openSettingsPath() : showFeatureUnavailableToast();
-          case 'language/translate-chats':
-            return isChatTranslationOn() ? openSettingsPath() : showFeatureUnavailableToast();
+          case 'language/translate-chats': {
+            // * a translation control is named by the path, or by the highlight of a copied link
+            const control = {
+              'language/show-button': 'ShowTranslateButton',
+              'language/do-not-translate': 'DoNotTranslate',
+              'language/translate-chats': 'ShowTranslateChatButton'
+            }[path as string] ?? uriParams.highlight;
+            return withLanguageScreen(control, (offered) => offered ? openSettingsPath() : showFeatureUnavailableToast());
+          }
 
           case '':
             // reuse the open Settings instead of stacking a second one

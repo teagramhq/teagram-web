@@ -33,6 +33,7 @@ const items = [
   ...['ShowTranslateButton', 'ShowTranslateChatButton', 'DoNotTranslate', 'TranslateMessages'].map((key) => ({
     id: 'AppLanguageTab:' + key, sectionId: 'AppLanguageTab', titleLangKey: key, anchorLangKey: key
   })),
+  {id: 'AppSettingsTab:Teagram.Invite.Title', sectionId: 'AppSettingsTab', titleLangKey: 'Teagram.Invite.Title', anchorLangKey: 'Teagram.Invite.Title'},
   {id: 'section:AppNotificationsTab', sectionId: 'AppNotificationsTab', titleLangKey: 'AccountSettings.Notifications'}
 ];
 
@@ -65,7 +66,8 @@ const cases: [string, any[], object, string[]][] = [
   ['neither a language nor translation', [], {}, [notifications]],
   ['a web language pack', [english], {}, [...screen, notifications]],
   ['translation by hand', [], {translations_manual_enabled: 'enabled'}, [...screen, ...manual, notifications]],
-  ['translation of whole chats too', [], {translations_manual_enabled: 'enabled', translations_auto_enabled: 'enabled'}, [...screen, ...manual, 'ShowTranslateChatButton', notifications]]
+  ['translation of whole chats too', [], {translations_manual_enabled: 'enabled', translations_auto_enabled: 'enabled'}, [...screen, ...manual, 'ShowTranslateChatButton', notifications]],
+  ['invites', [], {user_invites_enabled: true}, ['Teagram.Invite.Title', notifications]]
 ];
 
 it.each(cases.flatMap((test) => [['search', 'language', ...test], ['recents', '', ...test]] as const))(
