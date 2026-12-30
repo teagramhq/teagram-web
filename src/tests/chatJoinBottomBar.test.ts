@@ -66,7 +66,6 @@ test.each([
     joinBtn: button(),
     channelMuteBtn: button(),
     directControlBtn: button(),
-    giftControlBtn: button(),
     unblockBtn: button(),
     btnSuggestPost: button(),
     btnAutoDeletePeriod: button(),

@@ -106,17 +106,6 @@ defineStories('Chat & moderation', [
     }
   },
   {
-    id: 'report/peer',
-    title: 'Report a chat',
-    managers: {
-      appMessagesManager: {reportMessages: () => reportOptions}
-    },
-    open: async(ctx) => {
-      const {showPeerReport} = await import('@components/popups/reportAd');
-      showPeerReport(ctx.peer('supergroup'));
-    }
-  },
-  {
     id: 'joinChatInvite',
     title: 'Join a chat by invite link',
     open: async(ctx) => {
@@ -194,14 +183,6 @@ defineStories('Chat & moderation', [
         url: 'https://t.me/call/AbCdEfGhIjKlMnOpQr',
         aboutLangKey: 'InviteLink.QRCode.InfoGroupCall'
       });
-    }
-  },
-  {
-    id: 'birthday',
-    title: 'Set your birthday',
-    open: async(ctx) => {
-      const {default: showBirthdayPopup} = await import('@components/popups/birthday');
-      await showBirthdayPopup({onSave: () => true});
     }
   },
   {

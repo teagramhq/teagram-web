@@ -1,4 +1,3 @@
-import {useCreatePollLimits} from '@components/popups/createPoll/useCreatePollLimits';
 import type {PollVoteRestriction} from '@appManagers/utils/polls/pollVoteRestriction';
 import compareUint8Arrays from '@helpers/bytes/compareUint8Arrays';
 import {Document, InputMedia, Message, MessageMedia, Photo, PollAnswer, WebPage} from '@layer';
@@ -17,7 +16,6 @@ type UsePollDerivedPropsArgs = {
   props: PollMessageContentProps;
   pollOptions: PollAnswer.pollAnswer[];
   chosenIndexes: Accessor<number[]>;
-  newOptionText: Accessor<string>;
   activeVoteRestriction: Accessor<PollVoteRestriction | undefined>;
   votePending: Accessor<boolean>;
 };
@@ -93,17 +91,14 @@ const getWebPageMedia = (media: MessageMedia | InputMedia | undefined): GetWebPa
  * Returns the various memos derived from the poll props plus helper
  * functions (`getOverridenMessage`, `getResultForOption`, ...).
  */
-export function usePollDerivedProps({props, pollOptions, chosenIndexes, newOptionText, activeVoteRestriction, votePending}: UsePollDerivedPropsArgs) {
+export function usePollDerivedProps({props, pollOptions, chosenIndexes, activeVoteRestriction, votePending}: UsePollDerivedPropsArgs) {
   const {rootScope} = useHotReloadGuard();
-  const {maxOptions} = useCreatePollLimits();
 
   const [timeOffset] = createResource(() => rootScope.managers.timeManager.getServerTimeOffset());
 
   const question = () => props.poll.question;
   const descriptionText = () => props.message.message;
   const descriptionEntities = () => props.message.entities;
-
-  const allowAddingOptions = createMemo(() => !!props.poll.pFlags.open_answers);
   const allowMultipleAnswers = createMemo(() => !!props.poll.pFlags.multiple_choice);
   const hasCorrectAnswer = createMemo(() => !!props.poll.pFlags.quiz);
   const shuffleOptions = createMemo(() => shouldShufflePollOptions(props.poll));
@@ -129,8 +124,6 @@ export function usePollDerivedProps({props, pollOptions, chosenIndexes, newOptio
   }));
   const hasExplanation = createMemo(() => isShowingResult() && (!!props.results.solution || !!props.results.solution_media));
   const hasSelectedSomething = createMemo(() => chosenIndexes().length > 0);
-  const hasTypedNewOption = createMemo(() => newOptionText().length > 0);
-  const canShowAddOption = createMemo(() => allowAddingOptions() && !isShowingResult() && !activeVoteRestriction() && pollOptions.length < maxOptions());
   const canShowCloseTimer = createMemo(() =>
     !props.poll.pFlags.closed && !!closesAtTimestamp() && closesAtTimestamp() > new Date().getTime() / 1000
   );
@@ -144,7 +137,7 @@ export function usePollDerivedProps({props, pollOptions, chosenIndexes, newOptio
   // The footer will have the clickable classname added/removed only after the out animation has finished
   const willFooterBeClickable = createMemo(() =>
     canShowViewResults() ||
-    (!activeVoteRestriction() && (hasSelectedSomething() || hasTypedNewOption()))
+    (!activeVoteRestriction() && hasSelectedSomething())
   );
 
   const getOverridenMessage = (): Message.message => ({
@@ -213,7 +206,6 @@ export function usePollDerivedProps({props, pollOptions, chosenIndexes, newOptio
     question,
     descriptionText,
     descriptionEntities,
-    allowAddingOptions,
     allowMultipleAnswers,
     hasCorrectAnswer,
     shuffleOptions,
@@ -228,8 +220,6 @@ export function usePollDerivedProps({props, pollOptions, chosenIndexes, newOptio
     hasExplanation,
     hasSelectedSomething,
     isShowingResult,
-    hasTypedNewOption,
-    canShowAddOption,
     canShowCloseTimer,
     canShowViewResults,
     willFooterBeClickable,

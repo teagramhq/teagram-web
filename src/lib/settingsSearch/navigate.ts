@@ -83,12 +83,5 @@ export function pointAtProfileField(tab: SliderSuperTab, path: string) {
     return;
   }
 
-  // the personal channel is a row opening a picker, not a field to type in, so it is flashed the way
-  // the search points at it
-  if(path === 'edit/channel') {
-    highlightSettingsEntry(tab, key);
-    return;
-  }
-
   focusControl(key, {root: tab.container, middleware: tab.middlewareHelper.get()});
 }

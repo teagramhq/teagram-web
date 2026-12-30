@@ -205,10 +205,10 @@ test('a plain field\'s text starts where its placeholder does, in a field of the
     expect(await textStart(field, 'text'), story).toBe(placeholder);
   }
 
-  // the checklist's title is an InputField, as the new contact's name is one without the composer
+  // the checklist's title is an InputField, as the text of a new link is one without the composer
   await openStory(page, 'checklist');
   const title = await page.locator(CHECKLIST_TITLE).evaluate((element) => (element as HTMLElement).offsetHeight);
-  await openStory(page, 'createContact');
+  await openStory(page, 'richEditor/createLink');
   const name = page.locator('.popup.active .input-field-input').first();
   expect(title).toBe(await name.evaluate((element) => (element as HTMLElement).offsetHeight));
 });

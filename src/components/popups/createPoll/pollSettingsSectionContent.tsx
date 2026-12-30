@@ -144,16 +144,6 @@ export const PollSettingsSectionContent = (props: {
         checked={context.store.allowMultipleAnswers}
         onClick={handleSettingsFlag('allowMultipleAnswers')}
       />
-      <Show when={!context.isBroadcast()}>
-        <SettingsOption
-          title='NewPoll.AllowAddingOptions'
-          subtitle='NewPoll.AllowAddingOptionsSubtitle'
-          icon='checklist_add'
-          checked={context.store.allowAddingOptions}
-          disabled={context.store.hasCorrectAnswer || !context.store.showWhoVoted}
-          onClick={handleSettingsFlag('allowAddingOptions')}
-        />
-      </Show>
       <SettingsOption
         title='NewPoll.AllowRevoting'
         subtitle='NewPoll.AllowRevotingSubtitle'

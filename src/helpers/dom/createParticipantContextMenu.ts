@@ -116,7 +116,9 @@ export default function createParticipantContextMenu(options: {
       icon: 'restrict',
       text: 'KickFromSupergroup',
       onClick: () => openPermissions(false),
+      // * restricting would turn a basic group into a supergroup, which the server cannot do
       verify: () => !bannedParticipantAdapter &&
+        chat._ === 'channel' &&
         canChangePermissions && (
         participant._ === 'channelParticipant' ||
         participant._ === 'chatParticipant' ||

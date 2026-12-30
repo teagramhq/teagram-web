@@ -49,10 +49,6 @@ export const P2P_MAX_PENDING_CANDIDATES = 256;
 // audible, but quiet enough not to drown the conversation.
 export const CALL_WAITING_RING_VOLUME = 0.3;
 
-// t.me/call/<slug>: the slug is an opaque token the server minted. Anything
-// outside this alphabet is a malformed link, not something to resolve.
-export const CONFERENCE_CALL_SLUG_REGEXP = /^[A-Za-z0-9_-]{1,64}$/;
-
 // Signal bars of a 1-on-1 call, as native tgcalls reports them (0..4).
 export const CALL_SIGNAL_BARS_COUNT = 4;
 

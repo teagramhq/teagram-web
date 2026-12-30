@@ -9,9 +9,7 @@ import LottieAnimation from '@components/lottieAnimation';
 
 import styles from '@components/chat/bubbles/suggestBirthday.module.scss';
 import Button from '@components/buttonTsx';
-import showBirthdayPopup, {saveMyBirthday} from '@components/popups/birthday';
-import rootScope from '@lib/rootScope';
-import {toastNew} from '@components/toast';
+import showFeatureUnavailableToast from '@components/featureUnavailableToast';
 
 export function SuggestBirthdayBubble(props: {
   birthday: Birthday
@@ -53,11 +51,7 @@ export function SuggestBirthdayBubble(props: {
       <Show when={!props.outgoing}>
         <Button
           class="bubble-service-button"
-          onClick={() => showBirthdayPopup({
-            initialDate: props.birthday,
-            fromSuggestion: true,
-            onSave: saveMyBirthday
-          })}
+          onClick={showFeatureUnavailableToast}
         >
           <I18nTsx key="BirthdaySuggestView" />
         </Button>

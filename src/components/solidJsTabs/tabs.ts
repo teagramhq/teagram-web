@@ -382,22 +382,6 @@ export const AppContactsTab =
 (AppContactsTab as any).noSame = true;
 
 
-export const AppCallsTab =
-  scaffoldSolidJSTab({
-    title: 'Calls',
-    getComponentModule: () => import('../sidebarLeft/tabs/calls')
-  });
-(AppCallsTab as any).noSame = true;
-
-
-export const AppNewCallTab =
-  scaffoldSolidJSTab({
-    title: 'ConferenceCall.NewCall.Title',
-    getComponentModule: () => import('../sidebarLeft/tabs/newCall')
-  });
-(AppNewCallTab as any).noSame = true;
-
-
 export const AppPowerSavingTab =
   scaffoldSolidJSTab({
     title: 'LiteMode.Title',
@@ -684,12 +668,6 @@ export const AppStickersTab =
     getComponentModule: () => import('../sidebarRight/tabs/stickers')
   });
 
-export const AppChatDiscussionTab =
-  scaffoldSolidJSTabEventable<{chatId: ChatId, linkedChatId: ChatId}>({
-    title: 'DiscussionController.Channel.Title',
-    getComponentModule: () => import('../sidebarRight/tabs/chatDiscussion')
-  });
-
 export const AppChatTypeTab =
   scaffoldSolidJSTabEventable<{chatId: ChatId, chatFull: AppChatFull}>({
     title: 'ChannelType',
@@ -854,28 +832,6 @@ export const AppEditChatTab =
   });
 
 
-type AppAddGroupToCommunityTabPayload = {
-  peerId: PeerId
-};
-
-export const AppAddGroupToCommunityTab =
-  scaffoldSolidJSTab<AppAddGroupToCommunityTabPayload>({
-    title: 'Community.AddGroup',
-    getComponentModule: () => import('../communities/addGroupToCommunity')
-  });
-
-
-type AppCreateCommunityTabPayload = {
-  peerId: PeerId
-};
-
-export const AppCreateCommunityTab =
-  scaffoldSolidJSTab<AppCreateCommunityTabPayload>({
-    title: 'Community.Create',
-    getComponentModule: () => import('../communities/createCommunity')
-  });
-
-
 export type CommunityChatVisibility = 'visible' | 'hidden';
 export type CommunityChatSettingsMode = 'settings' | 'add';
 
@@ -974,26 +930,6 @@ export const AppEditFolderTab = Object.assign(
   }
 );
 
-
-function getMyStoriesInitArgs() {
-  return {
-    animationData: lottieLoader.loadAnimationFromURLManually('UtyanStories')
-  };
-}
-
-type AppMyStoriesTabPayload = ReturnType<typeof getMyStoriesInitArgs> & {
-  isArchive?: boolean,
-  chatId?: ChatId,
-  initialAlbumId?: number
-};
-
-export const AppMyStoriesTab = Object.assign(
-  scaffoldSolidJSTab<AppMyStoriesTabPayload>({
-    title: (p) => p.isArchive ? 'MyStories.Archive' : 'MyStories.Title',
-    getComponentModule: () => import('../sidebarLeft/tabs/myStories')
-  }),
-  {getInitArgs: getMyStoriesInitArgs}
-);
 
 // * public stories with a hashtag, or from a place: the title of a place says which of the two it is
 export const AppStoriesSearchTab = scaffoldSolidJSTab<{search: StoriesSearch}>({

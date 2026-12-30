@@ -780,14 +780,10 @@ export class AppImManager extends EventListenerBase<{
     (window as any).onFormattedDateClick = async(element: HTMLAnchorElement, e: MouseEvent) => {
       cancelEvent(e);
 
-      const bubble = findUpClassName(element, 'bubble') as HTMLDivElement;
-      if(!bubble) {
+      if(!findUpClassName(element, 'bubble')) {
         return;
       }
 
-      const {mid, peerId} = bubble.dataset;
-      const message = apiManagerProxy.getMessageByPeer(peerId.toPeerId(), +mid);
-      const canForward = await this.managers.appMessagesManager.canForward(message);
       const entity = ENTITY_ELEMENT_MAP.get(element);
       const timestamp = (entity as MessageEntity.messageEntityFormattedDate).date;
       const date = new Date(timestamp * 1000);
@@ -805,37 +801,9 @@ export class AppImManager extends EventListenerBase<{
           copyTextToClipboard(text);
           toastNew({langPackKey: 'FormattedDate.DateCopied'});
         }
-      }, canForward && {
-        icon: 'scheduled',
-        text: 'Chat.Send.SetReminder',
-        onClick: () => {
-          showDatePickerPopup({
-            initDate: date,
-            withTime: true,
-            onPick: (_timestamp: number) => {
-              this.managers.appMessagesManager.forwardMessages({
-                peerId: rootScope.myId,
-                scheduleDate: _timestamp,
-                mids: [message.mid],
-                fromPeerId: message.peerId
-              });
-
-              const {hide} = showChatToast({
-                icon: 'saved_filled',
-                textElement: i18n('ReminderScheduled', [
-                  anchorCallback(() => {
-                    hide();
-                    this.openScheduled(rootScope.myId);
-                  })
-                ]),
-                duration: 5000
-              });
-            }
-          });
-        }
       }];
 
-      const menu = ButtonMenuSync({buttons: buttons.filter(Boolean)});
+      const menu = ButtonMenuSync({buttons});
       menu.classList.add('contextmenu');
 
       getOverlayRoot().append(menu);

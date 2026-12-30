@@ -3,11 +3,9 @@ import InputSearch from '@components/inputSearch';
 import {IS_MOBILE} from '@environment/userAgent';
 import {canFocus} from '@helpers/dom/canFocus';
 import windowSize from '@helpers/windowSize';
-import ButtonCorner from '@components/buttonCorner';
 import ButtonIcon from '@components/buttonIcon';
 import {replaceButtonIcon} from '@components/button';
 import {attachClickEvent} from '@helpers/dom/clickEvent';
-import showCreateContactPopup from '@components/popups/createContact';
 import SortedUserList from '@components/sortedUserList';
 import {getMiddleware} from '@helpers/middleware';
 import replaceContent from '@helpers/dom/replaceContent';
@@ -127,13 +125,6 @@ const Contacts: Component = () => {
 
   onMount(() => {
     tab.container.id = 'contacts-container';
-
-    const btnAdd = ButtonCorner({icon: 'add', className: 'is-visible', ariaLabel: 'AddContact'});
-    tab.content.append(btnAdd);
-
-    attachClickEvent(btnAdd, () => {
-      showCreateContactPopup();
-    }, {listenerSetter: tab.listenerSetter});
 
     inputSearch = new InputSearch({
       placeholder: 'Search',

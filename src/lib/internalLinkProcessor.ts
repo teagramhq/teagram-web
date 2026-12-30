@@ -1,23 +1,19 @@
 import type AppMediaViewerBase from '@components/mediaViewer/base';
-import showSharedFolderInvitePopup from '@components/popups/sharedFolderInvite';
 import {createPaymentPopup} from '@components/popups/payment';
 import showPeerPopup from '@components/popups/peer';
 import {showPickUser3Popup, showSharingPicker2Popup} from '@components/popups/pickUser';
 import showStickersPopup from '@components/popups/stickers';
 import {toastNew, hideToast} from '@components/toast';
+import showFeatureUnavailableToast from '@components/featureUnavailableToast';
 import {MOUNT_CLASS_TO} from '@config/debug';
-import IS_GROUP_CALL_SUPPORTED from '@environment/groupCallSupport';
-import {CONFERENCE_CALL_SLUG_REGEXP} from '@lib/calls/constants';
 import addAnchorListener, {listenForMaskedAnchorAuxClicks} from '@helpers/addAnchorListener';
 import assumeType from '@helpers/assumeType';
-import findUpAttribute from '@helpers/dom/findUpAttribute';
 import findUpClassName from '@helpers/dom/findUpClassName';
-import {User, AttachMenuPeerType, MessagesBotApp, BotApp, ChatlistsChatlistInvite, Chat} from '@layer';
+import {User, AttachMenuPeerType, MessagesBotApp, BotApp, Chat} from '@layer';
 import {i18n, LangPackKey, _i18n} from '@lib/langPack';
 import {PHONE_NUMBER_REG_EXP} from '@lib/richTextProcessor';
 import {isWebAppNameValid} from '@lib/richTextProcessor/webAppNameValidator';
-import appImManager, {JoinConferenceOptions} from '@lib/appImManager';
-import {makeFullMid} from '@appManagers/utils/messages/fullMid';
+import appImManager from '@lib/appImManager';
 import {INTERNAL_LINK_TYPE, InternalLinkTypeMap, InternalLink} from '@lib/internalLink';
 import {TabManagers} from '@lib/managers';
 import {createStoriesViewerWithPeer} from '@components/stories/viewer';
@@ -26,21 +22,14 @@ import shake from '@helpers/dom/shake';
 import showPremiumPopup from '@components/popups/premium';
 import getPremiumLinkRef from '@helpers/getPremiumLinkRef';
 import rootScope from '@lib/rootScope';
-import showBoostPopup from '@components/popups/boost';
 import showGiftLinkPopup from '@components/popups/giftLink';
 import showStarsPopup, {showGiftStarsPicker} from '@components/popups/stars';
-import showSendGiftPopup from '@components/popups/sendGift';
-import showSendGiftPicker from '@components/popups/sendGiftPicker';
 import type {RequestWebViewOptions} from '@appManagers/appAttachMenuBotsManager';
 import {prefetchStars} from '@stores/stars';
 import {getMiddleware} from '@helpers/middleware';
 import anchorCallback from '@helpers/dom/anchorCallback';
-import showStarGiftInfoPopup from '@components/popups/starGiftInfo';
 import noop from '@helpers/noop';
 import {logger} from '@lib/logger';
-import appSidebarRight from '@components/sidebarRight';
-import {openStoryAlbumTab, prepareSharedMediaTabForSearch} from '@components/sidebarRight/tabs/sharedMediaTabHelpers';
-import pause from '@helpers/schedulers/pause';
 import namedPromises from '@helpers/namedPromises';
 import {openInstantViewInAppBrowser} from '@components/browser';
 import SolidJSHotReloadGuardProvider, {registerHotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
@@ -48,12 +37,9 @@ import cancelEvent from '@helpers/dom/cancelEvent';
 import appSidebarLeft from '@components/sidebarLeft';
 import {AppContactsTab} from '@components/solidJsTabs/tabs';
 import {AppNewChannelTab} from '@components/solidJsTabs/tabs';
-import showCreateContactPopup from '@components/popups/createContact';
 import createNewGroupTab from '@components/sidebarLeft/tabs/createNewGroupTab';
 import {AppEditProfileTab, AppSettingsTab, getEditProfileInitArgs} from '@components/solidJsTabs';
-import showBirthdayPopup, {saveMyBirthday} from '@components/popups/birthday';
 import {getStickerSetInputByShortName} from '@lib/appManagers/utils/stickers/getStickerSetInput';
-import {AppMyStoriesTab} from '@components/solidJsTabs/tabs';
 import showAddBotToChat from '@components/popups/addBotToChat';
 import isEphemeralMessage from '@appManagers/utils/messages/isEphemeralMessage';
 import parseChatSpecificTag from '@lib/richTextProcessor/parseChatSpecificTag';
@@ -311,51 +297,40 @@ export class InternalLinkProcessor {
       }
     });
 
-    if(IS_GROUP_CALL_SUPPORTED) {
-      addAnchorListener<{
-        uriParams: Omit<InternalLink.InternalLinkVoiceChat, '_'>
-      }>({
-        name: 'voicechat',
-        protocol: 'tg',
-        callback: ({uriParams}) => {
-          const link = this.makeLink(INTERNAL_LINK_TYPE.VOICE_CHAT, uriParams);
-          return this.processInternalLink(link);
-        }
-      });
+    addAnchorListener<{
+      uriParams: Omit<InternalLink.InternalLinkVoiceChat, '_'>
+    }>({
+      name: 'voicechat',
+      protocol: 'tg',
+      callback: ({uriParams}) => {
+        const link = this.makeLink(INTERNAL_LINK_TYPE.VOICE_CHAT, uriParams);
+        return this.processInternalLink(link);
+      }
+    });
 
-      // t.me/call/<slug> — TdE2E conference invite link. tdesktop maps this
-      // to `tg://call?slug=<slug>` (local_url_handlers.cpp:1967) and then to
-      // `ResolveConferenceCall` (window_session_controller.cpp:977). Here we
-      // resolve the slug straight into `joinConference` since the controller
-      // already does the chain-head poll itself.
-      addAnchorListener<{pathnameParams: ['call', string]}>({
-        name: 'call',
-        callback: ({pathnameParams, element, event}) => {
-          if(!pathnameParams[1]) return;
-          const link: InternalLink = {
-            _: INTERNAL_LINK_TYPE.CONFERENCE_CALL,
-            slug: pathnameParams[1]
-          };
-          // Straight to the handler rather than through `processInternalLink`:
-          // this is the only place that still knows WHICH message the link was
-          // clicked in, and the join confirmation names its sender.
-          return this.processConferenceCallLink(link, {
-            inviterPeerId: this.getClickedMessageSenderPeerId(element, event)
-          });
-        }
-      });
+    // t.me/call/<slug> — conference invite link
+    addAnchorListener<{pathnameParams: ['call', string]}>({
+      name: 'call',
+      callback: ({pathnameParams}) => {
+        if(!pathnameParams[1]) return;
+        const link: InternalLink = {
+          _: INTERNAL_LINK_TYPE.CONFERENCE_CALL,
+          slug: pathnameParams[1]
+        };
+        return this.processInternalLink(link);
+      }
+    });
 
-      // tg://call?slug=<slug>
-      addAnchorListener<{uriParams: {slug: string}}>({
-        name: 'call',
-        protocol: 'tg',
-        callback: ({uriParams}) => {
-          if(!uriParams.slug) return;
-          const link = this.makeLink(INTERNAL_LINK_TYPE.CONFERENCE_CALL, uriParams);
-          return this.processInternalLink(link);
-        }
-      });
-    }
+    // tg://call?slug=<slug>
+    addAnchorListener<{uriParams: {slug: string}}>({
+      name: 'call',
+      protocol: 'tg',
+      callback: ({uriParams}) => {
+        if(!uriParams.slug) return;
+        const link = this.makeLink(INTERNAL_LINK_TYPE.CONFERENCE_CALL, uriParams);
+        return this.processInternalLink(link);
+      }
+    });
 
     type K1 = {thread?: string, comment?: string, t?: string, option?: string, single?: string};
     type K2 = {thread?: string, comment?: string, start?: string, startgroup?: string, startchannel?: string, admin?: string, t?: string, text?: string, option?: string, single?: string};
@@ -829,7 +804,7 @@ export class InternalLinkProcessor {
         const [type = ''] = pathnameParams;
         switch(type) {
           case 'contact':
-            return showCreateContactPopup();
+            return showFeatureUnavailableToast();
           case 'channel':
             return appSidebarLeft.createTab(AppNewChannelTab).open({});
           case 'group':
@@ -864,7 +839,6 @@ export class InternalLinkProcessor {
           case 'edit/last-name':
           case 'edit/bio':
           case 'edit/username':
-          case 'edit/channel':
           case 'profile-photo': {
             // `noSame` hands back the editor when it is already open, and a tab
             // inits once — so the field is pointed at afterwards, from outside,
@@ -883,14 +857,6 @@ export class InternalLinkProcessor {
               pointAtProfileField(tab, path);
             });
           }
-          case 'edit/birthday':
-            return this.managers.appProfileManager.getProfile(rootScope.myId).then((userFull) => {
-              showBirthdayPopup({
-                initialDate: userFull.birthday,
-                fromProfile: true,
-                onSave: saveMyBirthday
-              });
-            });
           case 'edit/add-account':
             // tdesktop points at the control instead of starting the flow
             // (`SettingsControl{InformationId(), "edit/add-account"}`); ours lives
@@ -931,21 +897,18 @@ export class InternalLinkProcessor {
             return showStarsPopup();
           case 'stars/gift':
             return showGiftStarsPicker();
+          // what these open the server does not have
+          case 'edit/birthday':
+          case 'edit/channel':
           case 'send-gift':
-            return showSendGiftPicker();
           case 'send-gift/self':
-            return showSendGiftPopup({peerId: rootScope.myId});
+          case 'my-profile/posts/all-stories':
+          case 'my-profile/archived-posts':
+            return showFeatureUnavailableToast();
 
           // destinations outside Settings, which the section table cannot address
           case 'saved-messages':
             return appImManager.setPeer({peerId: appImManager.myId});
-          case 'my-profile/posts/all-stories':
-            return appSidebarLeft.createTab(AppMyStoriesTab).open(AppMyStoriesTab.getInitArgs());
-          case 'my-profile/archived-posts':
-            return appSidebarLeft.createTab(AppMyStoriesTab).open({
-              ...AppMyStoriesTab.getInitArgs(),
-              isArchive: true
-            });
           case 'ton':
             return showStarsPopup({ton: true});
 
@@ -987,7 +950,7 @@ export class InternalLinkProcessor {
         const [type = ''] = pathnameParams;
         switch(type) {
           case 'new':
-            return showCreateContactPopup();
+            return showFeatureUnavailableToast();
           case 'search':
           case '':
             return appSidebarLeft.createTab(AppContactsTab).open();
@@ -1163,78 +1126,6 @@ export class InternalLinkProcessor {
       }
     });
   };
-
-  public processVoiceChatLink = async(link: InternalLink.InternalLinkVoiceChat) => {
-    const openPeerId = (peerId: PeerId) => {
-      if(appImManager.chat.peerId !== peerId) {
-        return appImManager.setInnerPeer({peerId});
-      }
-    };
-
-    if(link.livestream !== undefined) {
-      const peer = await this.managers.appUsersManager.resolveUsername(link.domain);
-      const peerId = peer.id.toPeerId(true);
-      await openPeerId(peerId);
-      return appImManager.joinLiveStream(peerId);
-    }
-
-    if(!IS_GROUP_CALL_SUPPORTED) {
-      return;
-    }
-
-    if(link.id) {
-      const peerId = link.chat_id.toPeerId(true);
-      await openPeerId(peerId);
-      return appImManager.joinGroupCall(peerId, link.id);
-    }
-  };
-
-  // t.me/call/<slug> handler. Hand the slug to `appImManager.joinConference`,
-  // the single conference-join policy entry point — it owns the support gate,
-  // the "already in a call" guard and the dead-link error UX (so re-clicking
-  // the link while already in the call doesn't rejoin). tdesktop equivalent:
-  // SessionNavigation::resolveConferenceCall → startOrJoinConferenceCall.
-  public processConferenceCallLink = (
-    link: InternalLink.InternalLinkConferenceCall,
-    options?: JoinConferenceOptions
-  ) => {
-    // The slug is an opaque token the server minted; a malformed one is a dead
-    // link, and it gets the same notice as an expired one.
-    if(typeof(link.slug) !== 'string' || !CONFERENCE_CALL_SLUG_REGEXP.test(link.slug)) {
-      toastNew({langPackKey: 'InviteExpired'});
-      return Promise.resolve();
-    }
-
-    return appImManager.joinConference({_: 'inputGroupCallSlug', slug: link.slug}, options);
-  };
-
-  /**
-   * Sender of the message a link was clicked in. tdesktop threads the clicked
-   * item through the click handler's context and names its sender in the
-   * conference join confirmation (window_session_controller.cpp:1023); here
-   * the click is the only thread back to that message.
-   *
-   * A surface that already knows its message says so on the anchor it builds
-   * (`getWebPageActionOnClick`) — that covers the buttons which have no
-   * rendered message around them, like the pinned bar's Join call. Otherwise
-   * the link is text inside a bubble, and the bubble is what identifies it.
-   */
-  private getClickedMessageSenderPeerId(element?: HTMLElement, event?: Event) {
-    const stamped = element?.dataset?.fromId ||
-      findUpAttribute(event?.target as HTMLElement, 'data-from-id')?.dataset.fromId;
-    if(stamped) {
-      return stamped.toPeerId();
-    }
-
-    const bubble = findUpClassName(element, 'bubble') ||
-      findUpClassName(event?.target as HTMLElement, 'bubble');
-    const chat = appImManager.chat;
-    if(!bubble || !chat || bubble.dataset.peerId !== '' + chat.peerId) {
-      return;
-    }
-
-    return chat.getMessage(makeFullMid(chat.peerId, +bubble.dataset.mid))?.fromId;
-  }
 
   public processAddAiStyleLink = async(link: InternalLink.InternalLinkAddAiStyle) => {
     if(this.processingAddAiStyleSlugs.has(link.slug)) return;
@@ -1429,25 +1320,6 @@ export class InternalLinkProcessor {
     });
   };
 
-  public processListLink = async(link: InternalLink.InternalLinkAddList) => {
-    let chatlistInvite: ChatlistsChatlistInvite;
-    try {
-      chatlistInvite = await this.managers.filtersStorage.checkChatlistInvite(link.slug);
-    } catch(err) {
-      if((err as ApiError).type === 'INVITE_SLUG_EXPIRED') {
-        toastNew({langPackKey: 'SharedFolder.Link.Expired'});
-        return;
-      }
-
-      throw err;
-    }
-
-    showSharedFolderInvitePopup({
-      chatlistInvite,
-      slug: link.slug
-    });
-  };
-
   public processStoryLink = async(link: InternalLink.InternalLinkStory) => {
     const managers = bindManagersToSession(this.managers);
     const event = window.event;
@@ -1494,16 +1366,6 @@ export class InternalLinkProcessor {
       peerId,
       id: +link.story
     });
-  };
-
-  public processBoostLink = async(link: InternalLink.InternalLinkBoost) => {
-    let peerId = link.channel ? link.channel.toPeerId(true) : undefined;
-    if(peerId === undefined) {
-      const chat = await this.managers.appUsersManager.resolveUsername(link.domain) as Chat;
-      peerId = chat.id.toPeerId(true);
-    }
-
-    showBoostPopup(peerId);
   };
 
   public processPremiumFeaturesLink = async(link: InternalLink.InternalLinkPremiumFeatures) => {
@@ -1578,58 +1440,6 @@ export class InternalLinkProcessor {
     appImManager.setInnerPeer({peerId, threadId, monoforumThreadId});
   };
 
-  public processUniqueStarGiftLink = async(link: InternalLink.InternalLinkUniqueStarGift) => {
-    const gift = await this.managers.appGiftsManager.getGiftBySlug(link.slug).catch(noop);
-    if(!gift) {
-      toastNew({langPackKey: 'Error.AnError'});
-      return;
-    }
-
-    showStarGiftInfoPopup({gift});
-  };
-
-  public processStarGiftCollectionLink = async(link: InternalLink.InternalLinkStarGiftCollection) => {
-    const peer = await this.managers.appUsersManager.resolveUsername(link.domain);
-    const peerId = peer.id.toPeerId(peer._ !== 'user');
-    if(appImManager.chat.peerId !== peerId) {
-      await appImManager.setInnerPeer({peerId});
-      await pause(500);
-    }
-    await prepareSharedMediaTabForSearch(
-      () => appSidebarRight.toggleSidebar(true, true),
-      appSidebarRight.sharedMediaTab,
-      'gifts',
-      (searchSuper) => searchSuper.stargiftsActions?.setFilters({chosenCollection: Number(link.id)})
-    );
-  };
-
-  public processStoryAlbumLink = async(link: InternalLink.InternalLinkStoryAlbum) => {
-    const peer = await this.managers.appUsersManager.resolveUsername(link.domain);
-    const peerId = peer.id.toPeerId(peer._ !== 'user');
-    const albumId = +link.id;
-
-    if(peerId === rootScope.myId) {
-      const existing = appSidebarRight.getTab(AppMyStoriesTab);
-      if(existing) {
-        (existing as any).setAlbum(albumId);
-        return;
-      }
-
-      await appSidebarRight.createTab(AppMyStoriesTab).open({...AppMyStoriesTab.getInitArgs(), initialAlbumId: albumId});
-      appSidebarRight.toggleSidebar(true, true);
-    } else {
-      if(appImManager.chat.peerId !== peerId) {
-        await appImManager.setInnerPeer({peerId});
-        await pause(500);
-      }
-      await openStoryAlbumTab(
-        () => appSidebarRight.toggleSidebar(true, true),
-        appSidebarRight.sharedMediaTab,
-        albumId
-      );
-    }
-  };
-
   public processInstantViewLink = (link: InternalLink.InternalLinkInstantView) => {
     openInstantViewInAppBrowser({
       cachedPage: link.url,
@@ -1646,24 +1456,24 @@ export class InternalLinkProcessor {
       [INTERNAL_LINK_TYPE.EMOJI_SET]: this.processStickerSetLink,
       [INTERNAL_LINK_TYPE.STICKER_SET]: this.processStickerSetLink,
       [INTERNAL_LINK_TYPE.JOIN_CHAT]: this.processJoinChatLink,
-      [INTERNAL_LINK_TYPE.VOICE_CHAT]: this.processVoiceChatLink,
+      [INTERNAL_LINK_TYPE.VOICE_CHAT]: showFeatureUnavailableToast,
       [INTERNAL_LINK_TYPE.USER_PHONE_NUMBER]: this.processUserPhoneNumberLink,
       [INTERNAL_LINK_TYPE.INVOICE]: this.processInvoiceLink,
       [INTERNAL_LINK_TYPE.ATTACH_MENU_BOT]: this.processAttachMenuBotLink,
       [INTERNAL_LINK_TYPE.WEB_APP]: this.processWebAppLink,
-      [INTERNAL_LINK_TYPE.ADD_LIST]: this.processListLink,
+      [INTERNAL_LINK_TYPE.ADD_LIST]: showFeatureUnavailableToast,
       [INTERNAL_LINK_TYPE.STORY]: this.processStoryLink,
-      [INTERNAL_LINK_TYPE.BOOST]: this.processBoostLink,
+      [INTERNAL_LINK_TYPE.BOOST]: showFeatureUnavailableToast,
       [INTERNAL_LINK_TYPE.PREMIUM_FEATURES]: this.processPremiumFeaturesLink,
       [INTERNAL_LINK_TYPE.GIFT_CODE]: this.processGiftCodeLink,
       [INTERNAL_LINK_TYPE.BUSINESS_CHAT]: this.processBusinessChatLink,
       [INTERNAL_LINK_TYPE.STARS_TOPUP]: this.processStarsTopupLink,
       [INTERNAL_LINK_TYPE.SHARE]: this.processShareLink,
-      [INTERNAL_LINK_TYPE.UNIQUE_STAR_GIFT]: this.processUniqueStarGiftLink,
-      [INTERNAL_LINK_TYPE.STAR_GIFT_COLLECTION]: this.processStarGiftCollectionLink,
-      [INTERNAL_LINK_TYPE.STORY_ALBUM]: this.processStoryAlbumLink,
+      [INTERNAL_LINK_TYPE.UNIQUE_STAR_GIFT]: showFeatureUnavailableToast,
+      [INTERNAL_LINK_TYPE.STAR_GIFT_COLLECTION]: showFeatureUnavailableToast,
+      [INTERNAL_LINK_TYPE.STORY_ALBUM]: showFeatureUnavailableToast,
       [INTERNAL_LINK_TYPE.INSTANT_VIEW]: this.processInstantViewLink,
-      [INTERNAL_LINK_TYPE.CONFERENCE_CALL]: this.processConferenceCallLink,
+      [INTERNAL_LINK_TYPE.CONFERENCE_CALL]: showFeatureUnavailableToast,
       [INTERNAL_LINK_TYPE.ADD_AI_STYLE]: this.processAddAiStyleLink
     };
 

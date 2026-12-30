@@ -10,7 +10,7 @@ import {i18n, LangPackKey, _i18n} from '@lib/langPack';
 import {toastNew} from '@components/toast';
 import showMutePopup from '@components/popups/mute';
 import {TabManagers} from '@lib/managers';
-import {CAN_HIDE_TOPIC, FOLDER_ID_ALL, FOLDER_ID_ARCHIVE, GENERAL_TOPIC_ID, REAL_FOLDER_ID, REAL_FOLDERS} from '@appManagers/constants';
+import {CAN_HIDE_TOPIC, FOLDER_ID_ALL, GENERAL_TOPIC_ID, REAL_FOLDERS} from '@appManagers/constants';
 import showPinLimitReached from '@components/showPinLimitReached';
 import createContextMenu from '@helpers/dom/createContextMenu';
 import showChatPreviewPopup, {chatPreviewAnchorFromDialogRow} from '@components/popups/chatPreview';
@@ -353,26 +353,6 @@ export default class DialogsContextMenu {
           });
       }
     }, {
-      icon: 'archive',
-      text: 'Archive',
-      communityChat: 'expanded',
-      onClick: this.onArchiveClick,
-      verify: () => isDialog(this.dialog) &&
-        !this.threadId &&
-        !this.monoforumParentPeerId &&
-        this.dialog.folder_id !== FOLDER_ID_ARCHIVE &&
-        this.peerId !== rootScope.myId
-    }, {
-      icon: 'unarchive',
-      text: 'Unarchive',
-      communityChat: 'expanded',
-      onClick: this.onArchiveClick,
-      verify: () => isDialog(this.dialog) &&
-        !this.threadId &&
-        !this.monoforumParentPeerId &&
-        this.dialog.folder_id === FOLDER_ID_ARCHIVE &&
-        this.peerId !== rootScope.myId
-    }, {
       icon: 'group',
       text: 'Community.ShowSeparately',
       onClick: () => {
@@ -540,14 +520,6 @@ export default class DialogsContextMenu {
 
     return true;
   }
-
-  private onArchiveClick = async() => {
-    const managers = bindManagersToSession(this.managers);
-    const dialog = await managers.appMessagesManager.getDialogOnly(this.peerId);
-    if(dialog) {
-      managers.appMessagesManager.editPeerFolders([dialog.peerId], +!dialog.folder_id as REAL_FOLDER_ID);
-    }
-  };
 
   private onHideTopicClick = () => {
     this.managers.appMessagesManager.editForumTopic({

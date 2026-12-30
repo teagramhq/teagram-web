@@ -12,13 +12,11 @@ import InputSearch from '@components/inputSearch';
 import SidebarSlider, {SliderSuperTab} from '@components/slider';
 import TransitionSlider from '@components/transition';
 import type AppSearchSuper from '@components/appSearchSuper';
-import type {SearchSuperMediaType} from '@components/appSearchSuper';
 import {DateData, fillTipDates} from '@helpers/date';
 import {MOUNT_CLASS_TO} from '@config/debug';
 import {AppSettingsTab} from '@components/solidJsTabs';
 import {AppNewChannelTab} from '@components/solidJsTabs/tabs';
 import {AppContactsTab} from '@components/solidJsTabs/tabs';
-import {AppCallsTab} from '@components/solidJsTabs/tabs';
 import {AppArchivedTab} from '@components/solidJsTabs/tabs';
 import createNewGroupTab from '@components/sidebarLeft/tabs/createNewGroupTab';
 import I18n, {i18n, LangPackKey} from '@lib/langPack';
@@ -55,7 +53,7 @@ import contextMenuController from '@helpers/contextMenuController';
 import appDialogsManager from '@lib/appDialogsManager';
 import {DIALOG_LIST_ELEMENT_TAG} from '@components/dialogElement';
 import apiManagerProxy from '@lib/apiManagerProxy';
-import {FOLDER_ID_ARCHIVE, TEST_NO_STORIES} from '@appManagers/constants';
+import {FOLDER_ID_ARCHIVE} from '@appManagers/constants';
 import mediaSizes from '@helpers/mediaSizes';
 import updateColumnWidths, {setOpenTabsLeftSidebar} from '@helpers/updateColumnWidths';
 import installColumnResize from '@helpers/installColumnResize';
@@ -65,7 +63,6 @@ import DOCUMENT_PICTURE_IN_PICTURE_SUPPORTED from '@environment/documentPictureI
 import openClientPip, {closeClientPip, isClientPipOpen} from '@components/clientPip';
 import liteMode, {AnimationLevel} from '@helpers/liteMode';
 import {AppPowerSavingTab} from '@components/solidJsTabs/tabs';
-import {AppMyStoriesTab} from '@components/solidJsTabs/tabs';
 import {AppPasscodeLockTab} from '@components/solidJsTabs/tabs';
 import Icon from '@components/icon';
 import AppSelectPeers from '@components/appSelectPeers';
@@ -123,8 +120,6 @@ import isObject from '@helpers/object/isObject';
 import {useAppSettings} from '@stores/appSettings';
 import {useCollapsedCommunityDialogsKey} from '@stores/communities';
 import isCommunity from '@appManagers/utils/communities/isCommunity';
-import IS_CONFERENCE_CALL_SUPPORTED from '@environment/conferenceCallSupport';
-import IS_CALL_SUPPORTED from '@environment/callSupport';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import verifyMenuItem from '@helpers/verifyMenuItem';
 import {bindSearchInputFocus, createSearchInitResult, createSearchLoadErrorHandler, replaySearchQuery} from './searchLoading';
@@ -774,27 +769,9 @@ export class AppSidebarLeft extends SidebarSlider {
       },
       separator: true
     }, btnArchive, {
-      icon: 'stories',
-      text: 'MyStories.Title',
-      onClick: () => {
-        closeTabsBefore(() => {
-          this.createTab(AppMyStoriesTab).open(AppMyStoriesTab.getInitArgs());
-        });
-      },
-      verify: () => !TEST_NO_STORIES
-    }, {
       icon: 'user',
       text: 'Contacts',
       onClick: onContactsClick
-    }, {
-      icon: 'phone',
-      text: 'Calls',
-      onClick: () => {
-        closeTabsBefore(() => {
-          this.createTab(AppCallsTab).open();
-        });
-      },
-      verify: () => IS_CALL_SUPPORTED || IS_CONFERENCE_CALL_SUPPORTED
     }, {
       id: 'settings',
       icon: 'settings',
@@ -1131,15 +1108,6 @@ export class AppSidebarLeft extends SidebarSlider {
       text: singular ? 'Group' : 'NewGroup',
       onClick: onNewGroupClick
     }, {
-      icon: 'phone',
-      text: 'ConferenceCall.New',
-      verify: () => IS_CONFERENCE_CALL_SUPPORTED,
-      onClick: () => {
-        closeTabsBefore(() => {
-          void appImManager.createConference().catch(noop);
-        });
-      }
-    }, {
       icon: 'newprivate',
       text: singular ? 'PrivateChat' : 'NewPrivateChat',
       onClick: onContactsClick
@@ -1277,12 +1245,6 @@ export class AppSidebarLeft extends SidebarSlider {
         name: 'ChannelsTab',
         type: 'channels'
       }, {
-        name: 'MiniApps.AppsSearch',
-        type: 'apps'
-      }, {
-        name: 'PostsSearch.TabName',
-        type: 'posts'
-      }, {
         inputFilter: 'inputMessagesFilterPhotoVideo',
         name: 'SharedMediaTab2',
         type: 'media'
@@ -1324,17 +1286,8 @@ export class AppSidebarLeft extends SidebarSlider {
       recentSearch: list === this.searchGroups.recent.list
     }).attach(list));
 
-    let prevTab: SearchSuperMediaType;
-    searchSuper.onChangeTab = (tab) => {
-      if(prevTab === 'posts') {
-        simulateClickEvent(this.inputSearch.clearBtn);
-      }
-
-      prevTab = tab.type;
+    searchSuper.onChangeTab = () => {
       searchSuper.searchContext.chatType = 'all';
-      if(tab.type === 'posts') {
-        searchSuper.globalPostsSearch?.setQuery(this.inputSearch.value);
-      }
     };
 
     this.watchChannelsTabVisibility(searchListenerSetter);
@@ -1593,30 +1546,15 @@ export class AppSidebarLeft extends SidebarSlider {
     };
 
     const updateSearchQuery = ({search: value, chatType}: UpdateSearchQueryArgs) => {
-      const globalOnlyTabs: SearchSuperMediaType[] = [
-        'channels',
-        'apps',
-        'posts'
-      ];
       const hideGlobalOnlyTabs = !!selectedCommunityId || selectedArchive;
-      for(const type of globalOnlyTabs) {
-        searchSuper.mediaTabsMap
-        .get(type)
-        ?.menuTab.classList.toggle('hide', hideGlobalOnlyTabs);
-      }
-      if(
-        hideGlobalOnlyTabs &&
-        globalOnlyTabs.includes(searchSuper.mediaTab.type)
-      ) {
+      searchSuper.mediaTabsMap
+      .get('channels')
+      ?.menuTab.classList.toggle('hide', hideGlobalOnlyTabs);
+      if(hideGlobalOnlyTabs && searchSuper.mediaTab.type === 'channels') {
         searchSuper.selectTab(
           searchSuper.mediaTabs.indexOf(searchSuper.mediaTabsMap.get('chats')),
           false
         );
-      }
-
-      if(searchSuper.mediaTab.type === 'posts') {
-        searchSuper.globalPostsSearch?.setQuery(value);
-        return
       }
 
       // spot input

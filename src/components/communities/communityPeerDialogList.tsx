@@ -14,7 +14,6 @@ import {DialogElement, DialogElementSize} from '@components/dialogElement';
 import createCommunityDialogElement
 from '@components/autonomousDialogList/createCommunityDialogElement';
 import {i18n} from '@lib/langPack';
-import {useCommunityFulls} from '@stores/communities';
 import {usePeer} from '@stores/peers';
 import {
   createEffect,
@@ -54,16 +53,6 @@ export type CommunityPeerDialogListProps<T> = {
   getClass?: (item: T) => string,
   avatarSize?: DialogElementSize,
   listRef?: (list: HTMLUListElement) => void
-};
-
-export type CommunityDialogListProps = {
-  communities: ReadonlyArray<Chat.community | Chat.communityForbidden>,
-  middleware: Middleware,
-  onClick?: (community: Chat.community | Chat.communityForbidden, event: MouseEvent) => void,
-  getContextMenu?: (
-    community: Chat.community | Chat.communityForbidden
-  ) => CommunityPeerDialogContextMenu,
-  class?: string
 };
 
 type DialogRecord<T> = {
@@ -475,26 +464,4 @@ export default function CommunityPeerDialogList<T>(
   });
 
   return list;
-}
-
-export function CommunityDialogList(props: CommunityDialogListProps) {
-  const communityFulls = useCommunityFulls();
-
-  return (
-    <CommunityPeerDialogList
-      items={props.communities}
-      middleware={props.middleware}
-      getPeerId={(community) => community.id.toPeerId(true)}
-      getCommunity={(community) => community}
-      getSubtitle={(community) => {
-        const full = communityFulls[community.id.toChatId()];
-        return full ?
-          i18n('Community.ChatsCount', [full.linked_peers.length]) :
-          i18n('Community.Title');
-      }}
-      onClick={props.onClick}
-      getContextMenu={props.getContextMenu}
-      class={props.class}
-    />
-  );
 }

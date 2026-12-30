@@ -191,8 +191,8 @@ import WebPageBox, {WebPageFooterButton} from '@components/wrappers/webPage';
 import {makeContactPhoneFormatter} from '@components/wrappers/formatUserPhone';
 import parseVcard, {isVcardPhoneType} from '@helpers/parseVcard';
 import showContactDetailsPopup from '@components/popups/contactDetails';
+import showFeatureUnavailableToast from '@components/featureUnavailableToast';
 import {copyPhoneNumber} from '@helpers/copyContact';
-import showCreateContactPopup from '@components/popups/createContact';
 import wrapPeerColorPattern from '@components/wrappers/peerColorPattern';
 import showTooltip from '@components/tooltip';
 import wrapTextWithEntities from '@lib/richTextProcessor/wrapTextWithEntities';
@@ -252,7 +252,6 @@ import {wrapSolidComponent} from '@helpers/solid/wrapSolidComponent';
 import wrapDice from '@components/chat/bubbleParts/dice';
 import animateSomethingWithScroll from '@helpers/animateSomethingWithScroll';
 import onQuoteClick from '@helpers/dom/onQuoteClick';
-import showBoostPopup from '@components/popups/boost';
 import {NoForwardsRequestContent, NoForwardsRequestReplyMarkup} from '@components/chat/bubbles/noForwardsRequest';
 import tsNow from '@helpers/tsNow';
 import wrapMessageForReply from '@components/wrappers/messageForReply';
@@ -4141,25 +4140,9 @@ export default class ChatBubbles {
       return;
     }
 
-    const callDiv: HTMLElement = findUpClassName(target, 'bubble-call');
-    if(callDiv) {
-      const conferenceMsgId = +callDiv.dataset.conferenceMsgId;
-      if(conferenceMsgId) {
-        // tdesktop resolves the conference from its invite message on any
-        // click on the bubble (history_view_call.cpp:71 -> resolveConferenceCall).
-        // `joinConference` owns the support gate, the confirmation and the
-        // dead-link toast, and rethrows what it already reported.
-        this.chat.appImManager.joinConference({
-          _: 'inputGroupCallInviteMessage',
-          msg_id: conferenceMsgId
-        }, {
-          // The invite's sender is who the confirmation names as inviting us.
-          inviterPeerId: this.chat.getMessage(bubbleFullMid)?.fromId
-        }).catch(noop);
-      } else {
-        this.chat.appImManager.callUser(this.peerId.toUserId(), callDiv.dataset.type as any);
-      }
-
+    // * an old call message: the server places no calls
+    if(findUpClassName(target, 'bubble-call')) {
+      showFeatureUnavailableToast();
       return;
     }
 
@@ -4230,19 +4213,9 @@ export default class ChatBubbles {
       const reactionCount = reactionsElement.getReactionCount(reactionElement);
       const {reaction} = reactionCount;
 
+      // * a tag of an old saved message: the server keeps no tags
       if(reactionsElement.getType() === ReactionLayoutType.Tag) {
-        if(!rootScope.premium) {
-          hotReloadGuard.showPremiumPopup({feature: 'saved_tags'});
-          return;
-        }
-
-        const search = this.chat.searchSignal();
-        if(reactionsEqual(search?.reaction, reaction)) {
-          this.chat.contextMenu.onContextMenu(e as MouseEvent);
-          return;
-        }
-
-        this.chat.initSearch({reaction: reaction});
+        showFeatureUnavailableToast();
       } else {
         const message = reactionsElement.getContext();
         this.chat.sendReaction({message, reaction});
@@ -4622,7 +4595,7 @@ export default class ChatBubbles {
       const message = this.chat.getMessage(bubbleFullMid);
       const action = (message as Message.messageService)?.action;
       if(action?._ === 'messageActionBoostApply') {
-        showBoostPopup(this.peerId);
+        showFeatureUnavailableToast();
         return;
       }
     }
@@ -13023,11 +12996,6 @@ export default class ChatBubbles {
       });
     };
     const showDetails = () => showContactDetailsPopup(vcardItems, formatContactPhone);
-    const addContact = () => showCreateContactPopup({
-      firstName: contact.first_name,
-      lastName: contact.last_name,
-      phone
-    });
     const copyPhone = () => copyPhoneNumber(phoneText);
 
     // * The box itself shows the vCard when there is one, as tdesktop's does; otherwise it opens
@@ -13041,31 +13009,15 @@ export default class ChatBubbles {
 
     const footerButton = (
       langKey: LangPackKey,
-      callback: (e: MouseEvent) => void,
-      visible?: () => boolean
+      callback: (e: MouseEvent) => void
     ): WebPageFooterButton => ({
       content: i18n(langKey),
-      ref: (element) => this.webPageClickCallbacks.set(element, callback),
-      visible
+      ref: (element) => this.webPageClickCallbacks.set(element, callback)
     });
 
     let footer: Parameters<typeof WebPageBox>[0]['footer'];
     if(user) {
-      const buttons = [footerButton('SharedContactMessage', openChat)];
-      if(!user.pFlags.self) {
-        // * ADD goes away once they are in the contacts, and comes back if they leave them
-        const [isContact, setIsContact] = createSignal(!!user.pFlags.contact);
-        const onContactsUpdate = (updatedUserId: UserId) => {
-          if(updatedUserId !== userId) return;
-          this.managers.appUsersManager.isContact(userId).then(setIsContact);
-        };
-        rootScope.addEventListener('contacts_update', onContactsUpdate);
-        middleware.onDestroy(() => rootScope.removeEventListener('contacts_update', onContactsUpdate));
-
-        buttons.push(footerButton('SharedContactAdd', addContact, () => !isContact()));
-      }
-
-      footer = {buttons};
+      footer = {buttons: [footerButton('SharedContactMessage', openChat)]};
     } else if(vcardItems.length) {
       // * VIEW CONTACT does what the box does, so it is the box's caption, as INSTANT VIEW is
       footer = {content: i18n('ViewContact')};

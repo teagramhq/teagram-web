@@ -31,14 +31,12 @@ import {
   ChatFull,
   Dialog,
   TextWithEntities,
-  GlobalPrivacySettings,
   RichMessage,
   InputMedia
 } from '@layer';
 import StickersHelper from '@components/chat/stickersHelper';
 import canSafelyEditRichMessage from './inputEditor/richMessageEditability';
 import ChatInputPlate, {CHAT_INPUT_PLATE_SINGLE_CLASS} from '@components/chat/controlPlate';
-import showSendGiftPopup from '@components/popups/sendGift';
 import ButtonIcon from '@components/buttonIcon';
 import ButtonMenuToggle from '@components/buttonMenuToggle';
 import ListenerSetter from '@helpers/listenerSetter';
@@ -89,7 +87,7 @@ import indexOfAndSplice from '@helpers/array/indexOfAndSplice';
 import showDeleteMessagesPopup from '@components/popups/deleteMessages';
 import fixSafariStickyInputFocusing, {IS_STICKY_INPUT_BUGGED} from '@helpers/dom/fixSafariStickyInputFocusing';
 import showPeerPopup from '@components/popups/peer';
-import {BOT_START_PARAM, GENERAL_TOPIC_ID, HIDDEN_PEER_ID, NULL_PEER_ID, REPLIES_PEER_ID, SEND_WHEN_ONLINE_TIMESTAMP, SERVICE_PEER_ID} from '@appManagers/constants';
+import {BOT_START_PARAM, GENERAL_TOPIC_ID, NULL_PEER_ID, REPLIES_PEER_ID} from '@appManagers/constants';
 import DropdownHover from '@helpers/dropdownHover';
 import {positionMenuTrigger} from '@helpers/positionMenu';
 import {getAppWindow, getOverlayRoot} from '@helpers/appWindow';
@@ -529,7 +527,6 @@ export default class ChatInput {
   public btnSuggestPost: HTMLElement;
 
   private btnAutoDeletePeriod: HTMLElement;
-  private btnSendGift: HTMLButtonElement;
 
   private sendMenu: SendMenu;
 
@@ -666,7 +663,6 @@ export default class ChatInput {
   private joinBtn: HTMLButtonElement;
   private channelMuteBtn: HTMLButtonElement;
   private directControlBtn: HTMLButtonElement;
-  private giftControlBtn: HTMLButtonElement;
   private controlPlate: HTMLElement;
   private rowsWrapperWrapper: HTMLDivElement;
   private controlContainer: HTMLElement;
@@ -1375,15 +1371,6 @@ export default class ChatInput {
 
     if(!this.excludeParts.emoticons) this.btnToggleEmoticons = this.createButtonIcon('smile toggle-emoticons', {noRipple: true, ariaLabel: 'Emoji'});
 
-    this.btnSendGift = this.createButtonIcon('gift toggle-send-gift float hide', {
-      noRipple: true,
-      ariaLabel: 'Chat.Menu.SendGift'
-    });
-    attachClickEvent(this.btnSendGift, async() => {
-      const {default: showSendGiftPopup} = await import('@components/popups/sendGift');
-      showSendGiftPopup({peerId: this.chat.peerId});
-    }, {listenerSetter: this.listenerSetter});
-
     if(this.goDownBtn) {
       this.goDownUnreadBadge = createBadge('span', 24, 'primary');
       this.goDownBtn.append(this.goDownUnreadBadge);
@@ -1595,36 +1582,6 @@ export default class ChatInput {
         if(this.editMsgId || this.ephemeralComposer || this.isWelcomeComposer) return;
         return (!this.chat.isMonoforum && this.chat.peerId.isAnyChat()) || this.chat.isBot || this.chat.peerId === rootScope.myId;
       }
-    }, {
-      icon: 'checkround',
-      richMessageAction: 'standaloneChecklist',
-      text: 'Checklist',
-      onClick: async() => {
-        if(this.ephemeralComposer) {
-          return;
-        }
-
-        if(this.chat.peerId.isAnyChat()) {
-          const action: ChatRights = 'send_polls';
-          if(!(await this.chat.canSend(action))) {
-            toastNew({langPackKey: POSTING_NOT_ALLOWED_MAP[action]});
-            return;
-          }
-        }
-
-        if(!rootScope.premium) {
-          hotReloadGuard.showPremiumPopup();
-          return;
-        }
-
-        if(this.ephemeralComposer) {
-          return;
-        }
-
-        const {default: showChecklistPopup} = await import('@components/popups/checklist');
-        showChecklistPopup({chat: this.chat});
-      },
-      verify: () => !this.editMsgId && !this.chat.isMonoforum && !this.ephemeralComposer && !this.isWelcomeComposer
     }];
 
     const attachMenuButtons = this.attachMenuButtons.slice();
@@ -1724,7 +1681,6 @@ export default class ChatInput {
       this.btnToggleReplyMarkup,
       this.btnSuggestPost,
       this.btnAutoDeletePeriod,
-      this.btnSendGift,
       this.btnReaction,
       this.btnToggleEmoticons,
       this.fileInput
@@ -1782,14 +1738,6 @@ export default class ChatInput {
         if(this.recording) this.recordingController.finishRecordingFromMenu();
         else this.sendMessage();
       },
-      onScheduleClick: () => {
-        if(this.recording) this.scheduleSending(() => this.recordingController.finishRecordingFromMenu());
-        else this.scheduleSending(undefined);
-      },
-      onSendWhenOnlineClick: () => {
-        if(this.recording) this.setScheduleTimestamp(SEND_WHEN_ONLINE_TIMESTAMP, () => this.recordingController.finishRecordingFromMenu());
-        else this.setScheduleTimestamp(SEND_WHEN_ONLINE_TIMESTAMP, this.sendMessage.bind(this, true));
-      },
       middleware: this.chat.destroyMiddlewareHelper.get(),
       openSide: 'top-left',
       onContextElement: this.btnSend,
@@ -1815,7 +1763,6 @@ export default class ChatInput {
       // the document level keeps the behaviour consistent: any click anywhere
       // outside the menu just dismisses the menu, no action fires.
       onToggle: (open) => this.recordingController.setVoiceRecordingMenuGuard(open),
-      canSendWhenOnline: this.canSendWhenOnline,
       withEffects: () => this.chat.peerId.isUser() && this.chat.peerId !== rootScope.myId,
       effectsWithinMenu: () => mediaSizes.isLessThanFloatingLeftSidebar,
       effect: this.effect,
@@ -1964,8 +1911,8 @@ export default class ChatInput {
       });
     }, {listenerSetter: this.listenerSetter});
 
-    // Channel "can't write" plate side buttons: write-in-direct (shown only
-    // when the channel has a linked direct-messages chat) and gift.
+    // Channel "can't write" plate side button: write-in-direct, shown only
+    // when the channel has a linked direct-messages chat.
     this.directControlBtn = this.createButtonIcon('comments hide', {ariaLabel: 'OpenChat'});
     attachClickEvent(this.directControlBtn, () => {
       const channel = this.chat.peer as MTChat.channel;
@@ -1975,20 +1922,13 @@ export default class ChatInput {
       }
     }, {listenerSetter: this.listenerSetter});
 
-    this.giftControlBtn = this.createButtonIcon('gift hide', {ariaLabel: 'Chat.Menu.SendGift'});
-    attachClickEvent(this.giftControlBtn, async() => {
-      const {default: showSendGiftPopup} = await import('@components/popups/sendGift');
-      showSendGiftPopup({peerId: this.chat.peerId});
-    }, {listenerSetter: this.listenerSetter});
-
     // The control container is now a single uniform-width plate:
     // Button.Icon + Button + Button.Icon (see controlPlate.tsx). All the
     // single-button states share the centre slot — only one is ever visible.
-    // Both side buttons start hidden, so the centre one spans the plate.
+    // The side button starts hidden, so the centre one spans the plate.
     const controlPlate = this.controlPlate = ChatInputPlate({
       class: CHAT_INPUT_PLATE_SINGLE_CLASS,
       left: this.directControlBtn,
-      right: this.giftControlBtn,
       center: [
         this.botStartBtn,
         this.unblockBtn,
@@ -2009,10 +1949,6 @@ export default class ChatInput {
   }
 
   private setChatListeners() {
-    this.listenerSetter.add(rootScope)('global_privacy_update', () => {
-      this.updateGiftButtonVisibility();
-    });
-
     this.listenerSetter.add(rootScope)('welcome_message_new', (message) => {
       if(this.isWelcomeComposer && message.peerId === this.chat.peerId) void this.updateWelcomeMessagesLimit();
     });
@@ -2026,7 +1962,6 @@ export default class ChatInput {
 
     this.listenerSetter.add(rootScope)('peer_full_update', (peerId) => {
       if(peerId === this.chat?.peerId) {
-        this.updateGiftButtonVisibility();
         this.updateEphemeralComposer();
         if(this.previousQuery?.startsWith('/')) {
           this.previousQuery = undefined;
@@ -3181,7 +3116,7 @@ export default class ChatInput {
       previousSendAs?.destroy();
       setSendAsCallback?.();
       replyKeyboard?.setPeer(peerId);
-      sendMenu?.setPeerParams({peerId, isPaid: !!this.chat.starsAmount});
+      sendMenu?.setPeerParams({peerId});
 
       let haveSomethingInControl = false;
       if(this.chat && this.frozenBtn) {
@@ -3222,15 +3157,11 @@ export default class ChatInput {
           this.channelMuteBtn.replaceChildren(i18n(peerMuted ? 'ChatList.Context.Unmute' : 'ChatList.Context.Mute'));
         }
 
-        // Channel "can't write" plate: write-in-direct (only when the channel
-        // has a linked direct-messages chat) on the left, gift on the right.
-        // Both are channel-only — a gigagroup or megagroup join just shows the
-        // centre button.
+        // Channel "can't write" plate: write-in-direct on the left, only when
+        // the channel has a linked direct-messages chat.
         const hasDirect = !!(good && channel?.linked_monoforum_id);
-        const hasGift = good && isBroadcast;
         this.directControlBtn.classList.toggle('hide', !hasDirect);
-        this.giftControlBtn.classList.toggle('hide', !hasGift);
-        this.controlPlate.classList.toggle(CHAT_INPUT_PLATE_SINGLE_CLASS, !hasDirect && !hasGift);
+        this.controlPlate.classList.toggle(CHAT_INPUT_PLATE_SINGLE_CLASS, !hasDirect);
       }
 
       if(this.chat && this.welcomeLimitPlate) {
@@ -3290,14 +3221,6 @@ export default class ChatInput {
           if(canManageAutoDelete && period) this.btnAutoDeletePeriod.replaceChildren(createAutoDeleteIcon(period));
           this.btnAutoDeletePeriod.classList.toggle('hide', !(canManageAutoDelete && period));
         });
-      }
-
-      if(this.btnSendGift) {
-        // Default to hidden so the previous chat's state never leaks.
-        this.btnSendGift.classList.add('hide');
-        if(!isBot) {
-          this.updateGiftButtonVisibility(middleware);
-        }
       }
 
       haveSomethingInControl ||= this.chat.isBotforum && this.chat.canManageBotforumTopics;
@@ -3392,61 +3315,6 @@ export default class ChatInput {
       duration: skipAnimation ? 0 : 300,
       useRafs
     });
-  }
-
-  private giftButtonBasePeerEligible(peerId: PeerId | undefined) {
-    return !!peerId &&
-      peerId.isUser() &&
-      peerId !== rootScope.myId &&
-      peerId !== SERVICE_PEER_ID &&
-      peerId !== REPLIES_PEER_ID &&
-      peerId !== HIDDEN_PEER_ID &&
-      this.chat?.type === ChatType.Chat;
-  }
-
-  private shouldShowGiftButton(userFull: UserFull.userFull, globalPrivacy?: GlobalPrivacySettings) {
-    if(!userFull) return false;
-    const disallowed = userFull.disallowed_gifts?.pFlags;
-    const allDisallowed = !!disallowed && !!disallowed.disallow_unlimited_stargifts &&
-      !!disallowed.disallow_limited_stargifts &&
-      !!disallowed.disallow_unique_stargifts &&
-      !!disallowed.disallow_premium_gifts &&
-      !!disallowed.disallow_stargifts_from_channels;
-    if(allDisallowed) return false;
-    const ownDisplay = !!globalPrivacy?.pFlags.display_gifts_button;
-    const peerDisplay = !!userFull.pFlags.display_gifts_button;
-    return ownDisplay || peerDisplay;
-  }
-
-  private async updateGiftButtonVisibility(middleware?: () => boolean) {
-    if(!this.btnSendGift || !this.chat) return;
-    const chat = this.chat;
-    const peerId = chat.peerId;
-    if(!this.giftButtonBasePeerEligible(peerId)) {
-      this.btnSendGift.classList.add('hide');
-      return;
-    }
-
-    const isCurrentChat = () => {
-      const currentChat = this.chat;
-      return (!middleware || middleware()) &&
-        currentChat?.peerId === peerId &&
-        currentChat.type === ChatType.Chat;
-    };
-
-    try {
-      const [isBot, userFull, globalPrivacy] = await Promise.all([
-        this.managers.appPeersManager.isBot(peerId),
-        this.managers.appProfileManager.getProfile(peerId.toUserId()),
-        this.managers.appPrivacyManager.getGlobalPrivacySettings()
-      ]);
-      if(!isCurrentChat()) return;
-
-      this.btnSendGift.classList.toggle('hide', isBot || !this.shouldShowGiftButton(userFull, globalPrivacy));
-    } catch(error) {
-      chat.log.error('gift button visibility error:', error);
-      if(isCurrentChat()) this.btnSendGift.classList.add('hide');
-    }
   }
 
   private updateBotCommands(userFull: UserFull.userFull, skipAnimation?: boolean) {
@@ -4981,10 +4849,6 @@ export default class ChatInput {
 
     if(this.btnToggleReplyMarkup) {
       this.btnToggleReplyMarkup.classList.toggle('show', isInputEmpty && this.chat.type !== ChatType.Scheduled && !this.isWelcomeComposer);
-    }
-
-    if(this.btnSendGift) {
-      this.btnSendGift.classList.toggle('show', isInputEmpty && !this.isWelcomeComposer);
     }
 
     // External listeners (e.g. star badge animation) want the icon family, not
