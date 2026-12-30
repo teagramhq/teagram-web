@@ -11,6 +11,7 @@ import rootScope from '@lib/rootScope';
 import {openBotAddToChatLink} from '@lib/openChatInvitePopup';
 import {PEER_CHANGED_ERROR} from '@components/chat/peerChangedError';
 import {setCurrentAccount} from '@lib/accounts/getCurrentAccount';
+import {openPrivatePostLink} from '@lib/openPrivatePostLink';
 
 /** What opening a private post link relies on in the chat list's storage, the chat and the link processor */
 
@@ -312,6 +313,66 @@ describe('a private post link whose code is still loading', () => {
       await vi.advanceTimersByTimeAsync(5_000);
       expect(mocks.toastNew.mock.calls).toEqual(general);
     });
+  });
+});
+
+describe('a private post link still being read', () => {
+  const manager = appImManager as any;
+  let read: ReturnType<typeof deferredPromise<void>>;
+  let op: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setCurrentAccount(1);
+    read = deferredPromise();
+    op = vi.fn(async(): Promise<void> => undefined);
+    manager.startupLink = {phase: 'ready', sequence: 0};
+    Object.assign(manager, {chats: [{peerId: 0, bubbles: {setPeerTempId: 0}}], log: Object.assign(vi.fn(), {error: vi.fn()})});
+    vi.spyOn(manager, 'op').mockImplementation(op);
+    // * the route that takes its place takes long to resolve
+    vi.spyOn(manager, 'openUsername').mockImplementation(() => new Promise(() => {}));
+    rootScope.managers = {
+      appUsersManager: {isBotforum: async() => false, getUser: async(): Promise<void> => undefined},
+      appChatsManager: {getChat: async() => ({_: 'channel', id: 42})},
+      appMessagesIdsManager: {generateMessageId: async(id: number) => id},
+      appMessagesManager: {
+        getMessageByPeer: async(): Promise<void> => undefined,
+        requestHistory: () => read,
+        forgetPendingHistory: async(): Promise<void> => undefined
+      }
+    } as any;
+  });
+
+  afterEach(async() => {
+    read.resolve();
+    await vi.advanceTimersByTimeAsync(20_000);
+    history.replaceState(null, '', '/');
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  async function openThenType(hash: string) {
+    void openPrivatePostLink({_: 'internalLinkTypePrivatePost', channel: '42', post: '2'} as any);
+    await vi.advanceTimersByTimeAsync(0);
+    history.replaceState(null, '', '/' + hash);
+    manager.onHashChange();
+    read.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+  }
+
+  it.each(['#/im?p=@somebody', '#@somebody'])('moves nobody once %s is in the address bar', async(hash) => {
+    await openThenType(hash);
+
+    expect(manager.openUsername).toHaveBeenCalledTimes(1);
+    expect(op).not.toHaveBeenCalled();
+    expect(mocks.toastNew).not.toHaveBeenCalled();
+  });
+
+  // * neither is a route: an empty address, and an in-page anchor such as the skip link's
+  it.each(['', '#column-center', '#/im'])('goes on when the address changes to "%s"', async(hash) => {
+    await openThenType(hash);
+
+    expect(op).toHaveBeenCalledTimes(1);
   });
 });
 

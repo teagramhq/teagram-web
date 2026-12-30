@@ -2141,6 +2141,9 @@ export class AppImManager extends EventListenerBase<{
           break;
         }
 
+        // * takes the place of a link still on its way
+        linkAsked();
+
         const p: string = params.p;
         const postId = params.post !== undefined ? +params.post : undefined;
         const messageId = postId || (params.message !== undefined ? +params.message : undefined);
