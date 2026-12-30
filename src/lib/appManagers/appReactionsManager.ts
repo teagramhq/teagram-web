@@ -658,23 +658,6 @@ export class AppReactionsManager extends AppManager {
     });
   }
 
-  public setDefaultReaction(reaction: Reaction) {
-    return this.apiManager.invokeApi('messages.setDefaultReaction', {reaction}).then(async(value) => {
-      if(value) {
-        const appConfig = await this.apiManager.getConfig();
-        if(appConfig) {
-          appConfig.reactions_default = reaction;
-        }/*  else { // if no config or loading it - overwrite
-          this.apiManager.getAppConfig(true);
-        } */
-
-        this.rootScope.dispatchEvent('quick_reaction', reaction);
-      }
-
-      return value;
-    });
-  }
-
   public async sendReaction({
     message,
     reaction,

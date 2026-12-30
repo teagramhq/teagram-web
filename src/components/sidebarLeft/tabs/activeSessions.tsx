@@ -248,10 +248,7 @@ const ActiveSessions: Component = () => {
   const openSession = (authorization: Authorization.authorization) => {
     tab.slider.createTab(hotReloadGuard.tabs.AppSessionTab).open({
       authorization,
-      onTerminate: authorization.pFlags.current ? undefined : () => terminateSession(authorization),
-      onSettingsChanged: (updated) => setAuthorizations((list) => {
-        return list.map((item) => isSameHash(item, updated) ? {...item, pFlags: updated.pFlags} : item);
-      })
+      onTerminate: authorization.pFlags.current ? undefined : () => terminateSession(authorization)
     });
   };
 

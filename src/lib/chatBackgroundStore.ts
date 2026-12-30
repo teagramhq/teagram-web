@@ -66,25 +66,6 @@ class ChatBackgroundStore extends StaticUtilityClass {
     });
   }
 
-  /**
-   * Last-known wallpaper list, kept synchronously readable so the Chat Wallpaper picker can build
-   * its grid (skeleton tiles) in the very first frame of the tab-open slide instead of waiting on
-   * the async `getWallPapers` round-trip. Warmed by `preloadWallPapers` (General Settings) and
-   * refreshed by the picker on every open. Read through `getCachedWallPapers`: the list is the account's
-   * own (its uploaded wallpapers among them), and the tab may have switched to another since.
-   */
-  private static cachedWallPapers: WallPaper[];
-  private static cachedWallPapersAccount: ActiveAccountNumber;
-
-  public static getCachedWallPapers() {
-    return this.cachedWallPapersAccount === getCurrentAccount() ? this.cachedWallPapers : undefined;
-  }
-
-  public static setCachedWallPapers(wallPapers: WallPaper[]) {
-    this.cachedWallPapers = wallPapers;
-    this.cachedWallPapersAccount = getCurrentAccount();
-  }
-
   public static getWallPaperStorageUrl(slug: string, blur?: boolean) {
     return `backgrounds/${slug}${blur ? '?blur' : ''}`;
   }
@@ -207,37 +188,6 @@ class ChatBackgroundStore extends StaticUtilityClass {
 
     if(typeof(url) === 'string') {
       releaseSharedObjectURL(owner, url);
-    }
-  }
-
-  /**
-   * Warm the Chat Wallpaper picker ahead of time without materializing object URLs for every
-   * wallpaper. `downloadMediaVoid` fills the persistent media cache while keeping the full Blob
-   * out of this tab's resolved-download cache; a shared URL is created only when a tile is used.
-   */
-  public static async preloadWallPapers(
-    managers: ReadingManagers,
-    appDownloadManager: typeof AppDownloadManagerInstance
-  ) {
-    let wallPapers: WallPaper[];
-    try {
-      wallPapers = await managers.appThemesManager.getWallPapers();
-    } catch(err) {
-      return; // best-effort prefetch — give up silently if the list can't be fetched
-    }
-
-    // Keep the synchronous list cache warm so the picker can render its grid without an async wait.
-    this.setCachedWallPapers(wallPapers);
-
-    for(const wallPaper of wallPapers) {
-      const {slug, document} = wallPaper as WallPaper.wallPaper;
-      // Color-only wallpapers have no slug; the default pattern is bundled — neither downloads.
-      if(!slug || slug === DEFAULT_BACKGROUND_SLUG || !document) {
-        continue;
-      }
-
-      // fire-and-forget: warm all wallpapers in parallel
-      Promise.resolve(appDownloadManager.downloadMediaVoid({media: document as Document.document})).catch(() => {});
     }
   }
 }

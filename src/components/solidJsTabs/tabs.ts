@@ -330,13 +330,6 @@ export const AppExperimentalTab = Object.assign(
 (AppExperimentalTab as any).noSame = true;
 
 
-export const AppQuickReactionTab =
-  scaffoldSolidJSTab({
-    title: 'DoubleTapSetting',
-    getComponentModule: () => import('../sidebarLeft/tabs/quickReaction')
-  });
-
-
 export const AppStickersAndEmojiTab =
   scaffoldSolidJSTab({
     title: 'StickersName',
@@ -447,8 +440,6 @@ type AppSessionTabPayload = {
    * Absent for the current session, which cannot terminate itself.
    */
   onTerminate?: () => Promise<boolean>;
-  /** Reports a flag flipped through account.changeAuthorizationSettings back to the list. */
-  onSettingsChanged?: (authorization: Authorization.authorization) => void;
 };
 
 export const AppSessionTab =

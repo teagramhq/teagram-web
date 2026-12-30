@@ -213,17 +213,15 @@ describe('RowTsx migration boundary', () => {
     expect(communityDialog).not.toContain('addDialogNew(');
   });
 
-  it('preserves the reactions, suggestions, loop order in sticker settings', () => {
+  it('preserves the suggestions, loop order in sticker settings', () => {
     const source = readFileSync(resolve(
       process.cwd(),
       'src/components/sidebarLeft/tabs/stickersAndEmoji.tsx'
     ), 'utf8');
-    const reactionsRow = source.indexOf('<ReactionStickerPreview');
     const suggestStickersRow = source.indexOf('ref={suggestStickersRow}');
     const loopRow = source.indexOf('stateKey={joinDeepPath(\'settings\', \'stickers\', \'loop\')}');
 
-    expect(reactionsRow).toBeGreaterThan(-1);
-    expect(reactionsRow).toBeLessThan(suggestStickersRow);
+    expect(suggestStickersRow).toBeGreaterThan(-1);
     expect(suggestStickersRow).toBeLessThan(loopRow);
   });
 
@@ -290,10 +288,6 @@ describe('RowTsx migration boundary', () => {
 
   it('renders independent settings as toggles instead of square checkboxes', () => {
     const root = process.cwd();
-    const background = readFileSync(resolve(
-      root,
-      'src/components/sidebarLeft/tabs/background.tsx'
-    ), 'utf8');
     const privacy = readFileSync(resolve(
       root,
       'src/components/sidebarLeft/tabs/privacyAndSecurity.tsx'
@@ -307,13 +301,6 @@ describe('RowTsx migration boundary', () => {
       'src/components/sidebarRight/tabs/editTopic.tsx'
     ), 'utf8');
 
-    expect(background).toContain('<Row disabled={blurDisabled()}>');
-    expect(background).toMatch(
-      /<Row\.CheckboxFieldToggle>\s*<CheckboxFieldTsx[\s\S]*?disabled=\{blurDisabled\(\)\}[\s\S]*?signal=\{blurSignal\}[\s\S]*?\btoggle\b[\s\S]*?<\/Row\.CheckboxFieldToggle>/
-    );
-    expect(background).toContain('setBlurDisabled(getBlurDisabled())');
-    expect(background).not.toContain('new CheckboxField');
-    expect(background).not.toContain('toggleDisability');
     expect(privacy).toMatch(
       /<Row\.CheckboxFieldToggle>\s*<CheckboxFieldTsx signal=\{archiveAndMuteSignal\} toggle \/>\s*<\/Row\.CheckboxFieldToggle>/
     );

@@ -215,7 +215,6 @@ export type BroadcastEvents = {
 
   'rtmp_call_update': RtmpCallInstance,
 
-  'quick_reaction': Reaction,
 
   'service_notification': Update.updateServiceNotification,
 
