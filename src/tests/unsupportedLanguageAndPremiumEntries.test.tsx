@@ -1,4 +1,4 @@
-import {afterEach, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {render} from 'solid-js/web';
 import '@helpers/peerIdPolyfill';
 
@@ -55,8 +55,16 @@ import Settings from '@components/sidebarLeft/tabs/settings';
 
 let dispose: VoidFunction;
 
+// * the pack kept from before these strings, so that they are read from the bundled one
+const previousPack = {_: 'langPackDifference' as const, lang_code: 'en', from_version: 0, version: 1, strings: [] as any[]};
+beforeEach(() => {
+  vi.spyOn(I18n, 'getCacheLangPack').mockResolvedValue(previousPack);
+  vi.spyOn(I18n, 'saveLangPack').mockResolvedValue(previousPack);
+});
+
 afterEach(() => {
   dispose();
+  I18n.strings.clear();
   document.body.replaceChildren();
   mocks.state.languages = [];
   mocks.state.appConfig = {};
@@ -152,49 +160,58 @@ it('the Language screen still opens with its switches when the server has no lan
   expect(titles(container)).toEqual(['ShowTranslateButton']);
 });
 
-it('a language list that failed to load offers a retry, which asks the server again', async() => {
+const retryButton = (container: HTMLElement) => Array.from(container.querySelectorAll('button')).find((button) => button.textContent.includes('Try again'));
+
+/** The real request cache, which keeps a refused request, over a server that answers with `invokeApi` */
+const useRequestCache = (invokeApi: () => Promise<unknown>) => {
+  mocks.managers.apiManager = Object.assign(Object.create(ApiManagerMethods.prototype), {apiPromisesCacheable: {}, invokeApi});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+};
+
+it('a language list that failed to load offers a retry, worded though the kept pack is older, and asks the server again', async() => {
   const invokeApi = vi.fn()
   .mockRejectedValueOnce({type: 'INTERNAL'})
   .mockResolvedValue([english]);
-  // * the real request cache, which keeps a refused request
-  mocks.managers.apiManager = Object.assign(Object.create(ApiManagerMethods.prototype), {apiPromisesCacheable: {}, invokeApi});
-  vi.spyOn(console, 'error').mockImplementation(() => {});
+  useRequestCache(invokeApi);
 
   try {
     const container = await show(() => <Language />);
 
-    expect(container.textContent).toContain('Teagram.Language.ListFailed');
+    await vi.waitFor(() => expect(retryButton(container)).toBeDefined());
+    expect(container.textContent).toContain('Couldn\'t load the languages.');
+    expect(container.textContent).not.toContain('Teagram.');
     expect(titles(container)).toEqual([]);
 
-    const retry = Array.from(container.querySelectorAll('button')).find((button) => button.textContent.includes('Teagram.Server.TryAgain'));
-    retry.click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    retryButton(container).click();
 
+    await vi.waitFor(() => expect(titles(container)).toEqual(['English']));
     expect(invokeApi).toHaveBeenCalledTimes(2);
-    expect(titles(container)).toEqual(['English']);
-    expect(container.textContent).not.toContain('Teagram.Language.ListFailed');
+    expect(container.textContent).not.toContain('load the languages');
   } finally {
     delete mocks.managers.apiManager;
   }
 });
 
-it('a retry that finds no language, with translation off, says so and leaves no empty screen', async() => {
-  const invokeApi = vi.fn()
+it('a retry that finds no language, with translation off, says so and takes the Language row out of Settings', async() => {
+  // * Settings and the screen ask one after the other, and both fail
+  useRequestCache(vi.fn()
   .mockRejectedValueOnce({type: 'INTERNAL'})
-  .mockRejectedValue({type: 'LANG_PACK_INVALID'});
-  mocks.managers.apiManager = Object.assign(Object.create(ApiManagerMethods.prototype), {apiPromisesCacheable: {}, invokeApi});
-  vi.spyOn(console, 'error').mockImplementation(() => {});
+  .mockRejectedValueOnce({type: 'INTERNAL'})
+  .mockRejectedValue({type: 'LANG_PACK_INVALID'}));
 
   try {
-    const container = await show(() => <Language />);
+    // * Settings stays up under the screen, and is what going back shows
+    const settings = await show(() => <Settings />);
+    expect(titles(settings).join()).toContain('AccountSettings.Language');
+    const disposeSettings = dispose;
 
-    Array.from(container.querySelectorAll('button')).find((button) => button.textContent.includes('Teagram.Server.TryAgain')).click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    const language = await show(() => <Language />);
+    await vi.waitFor(() => expect(retryButton(language)).toBeDefined());
+    retryButton(language).click();
 
-    expect(container.textContent).toContain('Teagram.Server.FeatureUnavailable');
-    expect(container.textContent).not.toContain('Teagram.Language.ListFailed');
+    await vi.waitFor(() => expect(language.textContent).toContain('This feature isn\'t available on this server.'));
+    expect(titles(settings).join()).not.toContain('AccountSettings.Language');
+    disposeSettings();
   } finally {
     delete mocks.managers.apiManager;
   }

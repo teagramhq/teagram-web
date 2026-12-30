@@ -9,6 +9,7 @@ import RadioFieldTsx from '@components/radioFieldTsx';
 import RowTsx from '@components/rowTsx';
 import Button from '@components/buttonTsx';
 import {PreloaderTsx} from '@components/putPreloader';
+import wordString from '@components/popups/wordString';
 import Section from '@components/section';
 import {useAppSettings} from '@stores/appSettings';
 import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
@@ -90,22 +91,36 @@ const LanguageListSection = () => {
   const [languages, setLanguages] = createSignal<LangPackLanguage[]>([]);
   const [selectedLanguage, setSelectedLanguage] = createSignal<string>();
   const radioName = randomLong();
-  const [state, setState] = createSignal<'loading' | 'loaded' | 'failed'>('loading');
+  const [loading, setLoading] = createSignal(true);
+  // * worded as they are shown: a cached language pack can be older than these strings
+  const [failure, setFailure] = createSignal<{message: Node | string, retry: Node | string}>();
+  const [unavailable, setUnavailable] = createSignal<Node | string>();
   let webLangCodes: string[] = [];
 
   const loadLanguages = async() => {
-    setState('loading');
+    setLoading(true);
+    setFailure();
     let langs1: LangPackLanguage[];
     try {
       langs1 = await getWebLanguages();
     } catch(err) {
       console.error('language list failed', err);
-      setState('failed');
+      const [message, retry] = await Promise.all([
+        wordString('Teagram.Language.ListFailed'),
+        wordString('Teagram.Server.TryAgain')
+      ]);
+      setFailure({message: message ?? 'Couldn\'t load the languages.', retry: retry ?? 'Try again'});
+      setLoading(false);
       return;
     }
 
-    setState('loaded');
-    if(!langs1.length) return;
+    if(!langs1.length) {
+      setUnavailable(await wordString('Teagram.Server.FeatureUnavailable') ?? 'This feature isn\'t available on this server.');
+      setLoading(false);
+      return;
+    }
+
+    setLoading(false);
     // macos langpack disabled in legacy tab — kept the structure for parity
     const langs2: LangPackLanguage[] = [];
 
@@ -130,29 +145,26 @@ const LanguageListSection = () => {
 
   return (
     <>
-    <Show when={state() === 'loading'}>
+    <Show when={loading()}>
       <Section>
-        <div class={styles.loading} role="status" aria-label={i18n('Teagram.Invite.Loading').textContent}>
+        <div class={styles.loading} role="status" aria-label={i18n('Loading').textContent}>
           <PreloaderTsx />
         </div>
       </Section>
     </Show>
-    <Show when={state() === 'failed'}>
+    <Show when={failure()} keyed>{(words) => (
       <Section>
         <div class={styles.failed} role="status">
-          <div>{i18n('Teagram.Language.ListFailed')}</div>
-          <Button
-            text="Teagram.Server.TryAgain"
-            primaryTransparent
-            class={styles.retryButton}
-            onClick={() => void loadLanguages()}
-          />
+          <div>{words.message}</div>
+          <Button primaryTransparent class={styles.retryButton} onClick={() => void loadLanguages()}>
+            {words.retry}
+          </Button>
         </div>
       </Section>
-    </Show>
-    <Show when={state() === 'loaded' && !languages().length && !isTranslationOn()}>
+    )}</Show>
+    <Show when={!isTranslationOn() && unavailable()}>
       <Section>
-        <div class={styles.empty} role="status">{i18n('Teagram.Server.FeatureUnavailable')}</div>
+        <div class={styles.empty} role="status">{unavailable()}</div>
       </Section>
     </Show>
     <Show when={languages().length}>

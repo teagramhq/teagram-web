@@ -47,6 +47,7 @@ vi.mock('@lib/settingsSearch/recent', () => ({getRecentSettingsSearch: () => ite
 vi.mock('@lib/settingsSearch/registry', () => ({settingsSearchVersion: () => 0}));
 
 import SettingsSearchResults from '@components/sidebarLeft/settingsSearchResults';
+import {getWebLanguages} from '@lib/languageScreen';
 
 let dispose: VoidFunction;
 
@@ -82,3 +83,19 @@ it.each(cases.flatMap((test) => [['search', 'language', ...test], ['recents', ''
     expect(titles.sort()).toEqual([...expected].sort());
   }
 );
+
+it('results drop the Language screen when a later answer says the server has no language', async() => {
+  mocks.languages = [english];
+  mocks.appConfig = {};
+  const root = document.createElement('div');
+  document.body.append(root);
+  dispose = render(() => <SettingsSearchResults query="language" onSelect={() => {}} />, root);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(root.textContent).toContain('Telegram.LanguageViewController');
+
+  // * the screen's retry asks again
+  mocks.languages = [];
+  await getWebLanguages();
+
+  expect(root.textContent).not.toContain('Telegram.LanguageViewController');
+});

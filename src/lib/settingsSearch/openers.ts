@@ -6,7 +6,7 @@ import type {Middleware} from '@helpers/middleware';
 import type {ConnectedBot} from '@layer';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
-import {hasLanguageScreen} from '@lib/languageScreen';
+import {withLanguageScreen} from '@lib/languageScreen';
 import showFeatureUnavailableToast from '@components/featureUnavailableToast';
 
 /**
@@ -82,14 +82,14 @@ const openTab = async(
  */
 const SECTION_OPENERS: {[sectionId: string]: SectionOpener} = {
   // a search result found before the server's answer: it says so instead of opening an empty screen
-  AppLanguageTab: async(slider, middleware) => {
-    if(!await hasLanguageScreen()) {
+  AppLanguageTab: (slider, middleware) => withLanguageScreen((offered) => {
+    if(!offered) {
       showFeatureUnavailableToast();
       return;
     }
 
     return openTab(slider, hotReloadGuard.tabs.AppLanguageTab, middleware);
-  },
+  }) as Promise<SliderSuperTab>,
   AppActiveSessionsTab: async(slider, middleware) => {
     const managers = bindManagersToSession(rootScope.managers);
     const authorizations = await managers.appAccountManager.getAuthorizations();

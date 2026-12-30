@@ -13,6 +13,9 @@ import DialogsSelection from '@components/dialogsSelection';
 import {AppPeersManager} from '@appManagers/appPeersManager';
 import showGiftLinkPopup from '@components/popups/giftLink';
 import {setAppStateSilent} from '@stores/appState';
+import {setAccountSwitchingTo, setCurrentAccount} from '@lib/accounts/getCurrentAccount';
+import deferredPromise from '@helpers/cancellablePromise';
+import {openSettingsDeepLink} from '@lib/settingsSearch/navigate';
 import removedSettingsLinks from '../scripts/in/removed-settings-links.json';
 
 // * the entries the server cannot serve are not built at all
@@ -48,6 +51,7 @@ vi.mock('@helpers/addAnchorListener', () => ({
   listenForMaskedAnchorAuxClicks: (): void => undefined
 }));
 vi.mock('@components/sidebarLeft', () => ({default: {}}));
+vi.mock('@lib/settingsSearch/navigate', () => ({openSettingsDeepLink: vi.fn(async() => true)}));
 vi.mock('@components/sidebarRight', () => ({default: {}}));
 vi.mock('@components/lottieAnimation', () => ({default: (): null => null}));
 vi.mock('@lib/solidjs/hotReloadGuard', () => ({useHotReloadGuard: () => ({})}));
@@ -251,6 +255,36 @@ describe('a link to something the server does not have says so, and asks the ser
     await Promise.resolve(showGiftLinkPopup('abcdefghijklmnop')).catch((): void => undefined);
     rootScope.managers = previous;
     expectUnavailable();
+  });
+
+  // * copied from a search result of a translation control, while there is a list but no translation
+  test.each(['TranslateMessages', 'ShowTranslateButton', 'DoNotTranslate', 'ShowTranslateChatButton'])('tg://settings/language?highlight=%s with translation off', async(highlight) => {
+    const previous = rootScope.managers;
+    rootScope.managers = {apiManager: {invokeApiCacheable: async() => [{lang_code: 'en'}]}} as any;
+    await mocks.anchors.settings({pathnameParams: ['language'], uriParams: {highlight}});
+    rootScope.managers = previous;
+    expectUnavailable();
+  });
+
+  // * the account the link was opened on is gone before the server answers
+  test.each([
+    ['the request is dropped', (answer: any) => answer.reject({type: 'MIDDLEWARE'}), () => setCurrentAccount(2)],
+    ['the answer still arrives', (answer: any) => answer.resolve([]), () => setAccountSwitchingTo(2)]
+  ])('tg://settings/language does nothing after a switch of account: %s', async(_, settle, leave) => {
+    const previous = rootScope.managers;
+    const answer = deferredPromise<unknown[]>();
+    rootScope.managers = {apiManager: {invokeApiCacheable: () => answer, clearCache: async() => {}}} as any;
+    const opened = mocks.anchors.settings({pathnameParams: ['language'], uriParams: {}});
+
+    leave();
+    settle(answer);
+    await opened;
+
+    setAccountSwitchingTo(undefined);
+    setCurrentAccount(1);
+    rootScope.managers = previous;
+    expect(featureUnavailable).not.toHaveBeenCalled();
+    expect(openSettingsDeepLink).not.toHaveBeenCalled();
   });
 
   // * translating a chat as it comes is a switch of its own on the server

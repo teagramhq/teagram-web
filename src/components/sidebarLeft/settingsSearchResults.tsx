@@ -1,4 +1,4 @@
-import {createMemo, createSignal, For, JSX, Show} from 'solid-js';
+import {createMemo, For, JSX, Show} from 'solid-js';
 import Row from '@components/rowTsx';
 import Section from '@components/section';
 import EmptySearchPlaceholder from '@components/emptySearchPlaceholder';
@@ -15,7 +15,7 @@ import {getSettingsLink} from '@lib/settingsSearch/link';
 import {getRecentSettingsSearch, removeRecentSettingsSearch} from '@lib/settingsSearch/recent';
 import {settingsSearchVersion} from '@lib/settingsSearch/registry';
 import {useAppConfig} from '@stores/appState';
-import {hasLanguageScreen, isChatTranslationOn, isTranslationOn} from '@lib/languageScreen';
+import {isTranslationControlMissing, useLanguageScreenOffered} from '@lib/languageScreen';
 
 if(import.meta.hot) import.meta.hot.accept();
 
@@ -84,8 +84,7 @@ const SettingsSearchResults = (props: {
     return kept.concat(recent.filter((id) => !kept.includes(id)));
   }, []);
 
-  const [hasLanguage, setHasLanguage] = createSignal(false);
-  hasLanguageScreen().then(setHasLanguage);
+  const isLanguageOffered = useLanguageScreenOffered();
 
   /** A result leads to nothing where its screen or row is not built */
   const isOffered = (item: SettingsSearchItem) => {
@@ -94,11 +93,11 @@ const SettingsSearchResults = (props: {
     }
 
     if(item.sectionId === 'AppLanguageTab' && item.anchorLangKey) {
-      return item.anchorLangKey === 'ShowTranslateChatButton' ? isChatTranslationOn() : isTranslationOn();
+      return !isTranslationControlMissing(item.anchorLangKey);
     }
 
     if(item.sectionId === 'AppLanguageTab' || item.titleLangKey === 'AccountSettings.Language' || item.titleLangKey === 'LanguageName') {
-      return hasLanguage();
+      return isLanguageOffered();
     }
 
     return true;

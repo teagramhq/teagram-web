@@ -6,7 +6,7 @@ import showStickersPopup from '@components/popups/stickers';
 import {toastNew, hideToast} from '@components/toast';
 import showFeatureUnavailableToast from '@components/featureUnavailableToast';
 import removedSettingsLinks from '../scripts/in/removed-settings-links.json';
-import {hasLanguageScreen, isChatTranslationOn, isTranslationOn} from '@lib/languageScreen';
+import {isChatTranslationOn, isTranslationControlMissing, isTranslationOn, withLanguageScreen} from '@lib/languageScreen';
 import {MOUNT_CLASS_TO} from '@config/debug';
 import addAnchorListener, {listenForMaskedAnchorAuxClicks} from '@helpers/addAnchorListener';
 import assumeType from '@helpers/assumeType';
@@ -852,7 +852,12 @@ export class InternalLinkProcessor {
         switch(path) {
           // the Language screen follows the server (see @lib/languageScreen)
           case 'language':
-            return hasLanguageScreen().then((offered) => offered ? openSettingsPath() : showFeatureUnavailableToast());
+            // * a link to one of the translation controls needs that control, not only the list
+            if(isTranslationControlMissing(uriParams.highlight)) {
+              return showFeatureUnavailableToast();
+            }
+
+            return withLanguageScreen((offered) => offered ? openSettingsPath() : showFeatureUnavailableToast());
           case 'language/show-button':
           case 'language/do-not-translate':
             return isTranslationOn() ? openSettingsPath() : showFeatureUnavailableToast();

@@ -21,7 +21,7 @@ import {SliderSuperTabConstructable, SliderSuperTabEventable} from '@components/
 import {AccountAuthorizations, Authorization, ConnectedBot} from '@layer';
 import {attachClickEvent} from '@helpers/dom/clickEvent';
 import Section from '@components/section';
-import {hasLanguageScreen} from '@lib/languageScreen';
+import {useLanguageScreenOffered} from '@lib/languageScreen';
 import useStars, {hasTonTransactions} from '@stores/stars';
 import {renderPeerProfile} from '@components/peerProfile';
 import SolidJSHotReloadGuardProvider, {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
@@ -345,8 +345,7 @@ const Settings = () => {
   };
 
   // ── The Language row. Not collected: a tab that waits for it would not open offline.
-  const [hasLanguage, setHasLanguage] = createSignal(false);
-  hasLanguageScreen().then(setHasLanguage);
+  const isLanguageOffered = useLanguageScreenOffered();
 
   // ── Reactive star balances drive the titleRight text and stars row
   //    visibility. Keep the starsTon row available when it has a balance or
@@ -413,7 +412,7 @@ const Settings = () => {
               {i18n('Devices')}
             </Row.Title>
           </Row>
-          <Show when={hasLanguage()}>
+          <Show when={isLanguageOffered()}>
             <Row clickable={() => tab.slider.createTab(hotReloadGuard.tabs.AppLanguageTab).open()}>
               <Row.Icon icon="web_filled" />
               <Row.Title titleRight={i18n('LanguageName')} titleRightSecondary>

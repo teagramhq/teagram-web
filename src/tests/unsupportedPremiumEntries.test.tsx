@@ -34,6 +34,7 @@ vi.mock('@components/limit', () => ({
 import showPremiumPopup from '@components/popups/premium';
 import showLimitPopup from '@components/popups/limit';
 import AccountsLimitPopupContent from '@components/sidebarLeft/accountsLimitPopupContent';
+import I18n from '@lib/langPack';
 import lang from '../lang';
 
 let dispose: VoidFunction;
@@ -51,18 +52,35 @@ it('what still leads to Premium says the server does not have it', () => {
   expect(mocks.featureUnavailable).toHaveBeenCalled();
 });
 
-it('a reached limit offers no higher one', async() => {
-  await showLimitPopup('folders');
+it.each(['pin', 'savedPin', 'folders', 'folderPeers', 'chatlistInvites', 'channels'] as const)('a reached %s limit states the current one and offers or promises no higher one', async(type) => {
+  await showLimitPopup(type);
 
-  expect(mocks.popups[0].buttons.map((button: any) => button.langKey)).toEqual(['LimitReached.Ok']);
-  expect(mocks.popups[0].descriptionLangKey).toBe('LimitReachedFoldersLocked');
+  const {buttons, descriptionLangKey, descriptionLangArgs} = mocks.popups[0];
+  expect(buttons.map((button: any) => button.langKey)).toEqual(['LimitReached.Ok']);
+
+  const wording = (lang as Record<string, any>)[descriptionLangKey] as string;
+  I18n.strings.set(descriptionLangKey, {_: 'langPackString', key: descriptionLangKey, value: wording});
+  const shown = I18n.format(descriptionLangKey, true, descriptionLangArgs);
+  expect(shown).toContain('5');
+  expect(shown).not.toContain('10');
+  expect(shown).not.toMatch(/premium|future|increase|double/i);
 });
 
-it('the account limit offers no higher one', () => {
+it('the account limit offers no higher one, over a pack kept from before', async() => {
+  // * the previous pack still sells Premium under the old key
+  const previousPack = {_: 'langPackDifference' as const, lang_code: 'en', from_version: 0, version: 1, strings: [{
+    _: 'langPackString' as const,
+    key: 'MultiAccount.AccountsLimitDescription',
+    value: 'You have reached the limit of **3** connected accounts. You can add more by subscribing to **Telegram Premium**.'
+  }]};
+  I18n.strings.set('MultiAccount.AccountsLimitDescription' as any, previousPack.strings[0]);
+  vi.spyOn(I18n, 'getCacheLangPack').mockResolvedValue(previousPack);
+  vi.spyOn(I18n, 'saveLangPack').mockResolvedValue(previousPack);
+
   dispose = render(() => <AccountsLimitPopupContent onCancel={() => {}} />, document.body);
 
-  expect(document.body.textContent).not.toContain('LimitPremium');
-  expect(document.body.textContent).not.toContain('IncreaseLimit');
+  await vi.waitFor(() => expect(document.body.textContent).toContain('You have reached the limit of 3 connected accounts.'));
+  expect(document.body.textContent).not.toContain('Premium');
+  expect(document.body.textContent).not.toContain('Teagram.');
   expect(document.body.querySelectorAll('button')).toHaveLength(1);
-  expect(lang['MultiAccount.AccountsLimitDescription']).not.toContain('Premium');
 });

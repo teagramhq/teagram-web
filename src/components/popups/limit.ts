@@ -4,6 +4,7 @@ import rootScope from '@lib/rootScope';
 import showPeerPopup, {PopupPeerButton} from '@components/popups/peer';
 import LimitLine from '@components/limit';
 
+// * the `…Premium` descriptions state the limit and stop there, which is all there is to say here
 const a: {[type in ApiLimitType]?: {
   title: LangPackKey,
   description: LangPackKey,
@@ -11,32 +12,32 @@ const a: {[type in ApiLimitType]?: {
 }} = {
   pin: {
     title: 'LimitReached',
-    description: 'LimitReachedPinDialogsLocked',
+    description: 'LimitReachedPinDialogsPremium',
     icon: 'limit_pin_filled'
   },
   folders: {
     title: 'LimitReached',
-    description: 'LimitReachedFoldersLocked',
+    description: 'LimitReachedFoldersPremium',
     icon: 'limit_folders'
   },
   folderPeers: {
     title: 'LimitReached',
-    description: 'LimitReachedChatInFoldersLocked',
+    description: 'LimitReachedChatInFoldersPremium',
     icon: 'limit_folders'
   },
   chatlistInvites: {
     title: 'LimitReached',
-    description: 'LimitReachedSharedFolderInvitesLocked',
+    description: 'LimitReachedSharedFolderInvitesPremium',
     icon: 'limit_link'
   },
   savedPin: {
     title: 'LimitReached',
-    description: 'LimitReachedPinDialogsLocked',
+    description: 'LimitReachedPinDialogsPremium',
     icon: 'limit_pin_filled'
   },
   channels: {
     title: 'LimitReached',
-    description: 'LimitReachedCommunitiesLocked',
+    description: 'LimitReachedCommunitiesPremium',
     icon: 'limit_chat_filled'
   }
 };
@@ -82,7 +83,7 @@ export default async function showLimitPopup(
   const handle = showPeerPopup('popup-limit', {
     buttons,
     descriptionLangKey: strings.description,
-    descriptionLangArgs: [limit, limitPremium],
+    descriptionLangArgs: [limit],
     titleLangKey: strings.title,
     contentBefore: limitLine.container,
     content: body,

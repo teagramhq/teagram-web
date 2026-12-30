@@ -1,10 +1,18 @@
+import {createSignal} from 'solid-js';
 import {MAX_ACCOUNTS_FREE} from '@lib/accounts/constants';
-import {i18n, i18n_} from '@lib/langPack';
+import {i18n} from '@lib/langPack';
+import wordString from '@components/popups/wordString';
 
 import Button from '@components/button';
 import {IconTsx} from '@components/iconTsx';
 
 export default function AccountsLimitPopupContent(props: {onCancel: () => void}) {
+  // * worded as it is shown: a cached language pack can be older than the string
+  const [description, setDescription] = createSignal<Node | string>();
+  wordString('Teagram.AddAccount.LimitReached').then((words) => {
+    setDescription(words ?? `You have reached the limit of ${MAX_ACCOUNTS_FREE} connected accounts.`);
+  });
+
   return (
     <div>
       <div class="accounts-limit__pin-container">
@@ -13,7 +21,7 @@ export default function AccountsLimitPopupContent(props: {onCancel: () => void})
         <span class="accounts-limit__pin-count">{MAX_ACCOUNTS_FREE}</span>
       </div>
 
-      <div class="accounts-limit__description">{i18n_({key: 'MultiAccount.AccountsLimitDescription'})}</div>
+      <div class="accounts-limit__description">{description()}</div>
 
       <div class="accounts-limit__actions">
         {(() => {
