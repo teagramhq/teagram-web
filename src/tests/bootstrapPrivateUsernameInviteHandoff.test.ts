@@ -51,6 +51,23 @@ vi.mock('../index', () => {
   return {};
 });
 
+// the pinned and presented keys, and a way to close them that accepts neither
+async function expectIdentityChange() {
+  const selector = '[role="dialog"][aria-labelledby^="boot-dialog-title"]';
+  const dialog = await vi.waitFor(() => {
+    const element = document.querySelector(selector);
+    expect(element).not.toBeNull();
+    return element;
+  });
+  expect(dialog.textContent).toContain('Server identity changed');
+  expect(dialog.textContent).toContain('aaaa-aaaa');
+  expect(dialog.textContent).toContain('bbbb-bbbb');
+  expect([...dialog.querySelectorAll('button')].map((button) => button.textContent)).toEqual(['Cancel']);
+  dialog.querySelector('button').click();
+  expect(document.querySelector(selector)).toBeNull();
+  expect(document.body.textContent).toContain('This server no longer matches the identity pinned in this browser');
+}
+
 describe('bootstrap private username invite account handoff', () => {
   afterEach(() => {
     vi.resetModules();
@@ -323,7 +340,12 @@ describe('bootstrap private username invite account handoff', () => {
       id: `custom-${'a'.repeat(64)}`,
       pinState: 'mismatch',
       pin: {host: 'chat.example', endpoint: 'wss://chat.example/apiws', dc_id: 1, key_fingerprint: 'a'.repeat(64)},
-      server: {host: 'chat.example', id: `custom-${'a'.repeat(64)}`, target: {mode: 'private', endpoint: 'wss://chat.example/apiws'}}
+      server: {
+        host: 'chat.example',
+        id: `custom-${'a'.repeat(64)}`,
+        target: {mode: 'private', endpoint: 'wss://chat.example/apiws'},
+        spkiFingerprint: 'b'.repeat(64)
+      }
     });
     handoffMocks.reject.mockResolvedValue(true);
 
@@ -333,10 +355,33 @@ describe('bootstrap private username invite account handoff', () => {
 
       expect(handoffMocks.reject).toHaveBeenCalledWith(window, 'server-identity-mismatch');
       expect(handoffMocks.capture).not.toHaveBeenCalled();
+      await expectIdentityChange();
     } finally {
       window.name = '';
       history.replaceState(history.state, '', '/');
     }
+  });
+
+  it('shows both keys on a site locked to a server whose key changed, with nothing to accept', async() => {
+    const pin = {host: 'chat.example', endpoint: 'wss://chat.example/apiws', dc_id: 1, key_fingerprint: 'a'.repeat(64)};
+    handoffMocks.fetchConfig.mockResolvedValue({server: 'chat.example', autoGuest: false} as never);
+    handoffMocks.resolveProfile.mockResolvedValue({
+      id: `custom-${'a'.repeat(64)}`,
+      pinState: 'mismatch',
+      pin,
+      server: {
+        host: 'chat.example',
+        id: `custom-${'a'.repeat(64)}`,
+        target: {mode: 'private', endpoint: pin.endpoint},
+        spkiFingerprint: 'b'.repeat(64)
+      }
+    });
+
+    const {startBootstrap} = await import('@/bootstrap');
+    await startBootstrap();
+
+    await expectIdentityChange();
+    expect(handoffMocks.importApp).not.toHaveBeenCalled();
   });
 
   it('rejects a deferred invite with a non-retryable reason when no build target exists', async() => {

@@ -544,7 +544,7 @@ describe('"Try again" on a site locked to one server', () => {
 
     await start();
 
-    expect(mocks.blocked).toHaveBeenLastCalledWith(HOST, 'Teagram.Server.LoadFailed', expect.any(Function));
+    expect(mocks.blocked).toHaveBeenLastCalledWith(HOST, 'Teagram.Server.LoadFailed', expect.any(Function), undefined);
   }, 60_000);
 
   it('says that the pin could not be stored, and connects once it can', async() => {
@@ -564,11 +564,11 @@ describe('"Try again" on a site locked to one server', () => {
     .mockResolvedValue({id: ID, server: discovered, pin: discovered.pin, pinState: 'first-use'});
     mocks.writeServerPin.mockRejectedValueOnce(new DOMException('full', 'QuotaExceededError')).mockResolvedValue(undefined);
     await start();
-    expect(mocks.blocked).toHaveBeenLastCalledWith(HOST, 'Teagram.Server.LockedUnreachable', expect.any(Function));
+    expect(mocks.blocked).toHaveBeenLastCalledWith(HOST, 'Teagram.Server.LockedUnreachable', expect.any(Function), undefined);
 
     mocks.blocked.mock.lastCall[2]();
 
-    await vi.waitFor(() => expect(mocks.blocked).toHaveBeenLastCalledWith(HOST, 'Teagram.Server.SaveFailed', expect.any(Function)));
+    await vi.waitFor(() => expect(mocks.blocked).toHaveBeenLastCalledWith(HOST, 'Teagram.Server.SaveFailed', expect.any(Function), undefined));
     expect((window as any).__TEAGRAM_ACTIVE_SERVER_HOST__).toBeUndefined();
 
     mocks.blocked.mock.lastCall[2]();

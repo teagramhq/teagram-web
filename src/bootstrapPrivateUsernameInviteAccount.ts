@@ -1,12 +1,11 @@
 import type {MtprotoTarget} from '@config/mtprotoTarget';
 import {
   isOwnServerHost,
-  isStorageError,
-  OwnServerKeyError,
-  OwnServerKeyListError,
+  serverFailureKey,
   type DiscoveredServer,
   type ServerSelectionAction
 } from '@config/serverSelection';
+import type {ChangedIdentity} from './bootstrapServerCard';
 import type {BootShellString} from '@config/bootShell';
 import {
   getReservedInviteAccountProfileRejection,
@@ -29,7 +28,7 @@ type Dependencies = {
   showPanel: (title: string, description?: string) => {card: HTMLElement},
   addError: (card: HTMLElement, message: string) => void,
   // the sign-in card with the reason and "Try again"
-  showBlocked: (host: string, key: BootShellString, retry: () => void) => Promise<void>,
+  showBlocked: (host: string, key: BootShellString, retry: () => void, changed?: ChangedIdentity) => Promise<void>,
   // the app's card is to take over: from that one when a "Try again" on it worked, else from one that
   // stands by unseen, to say that the app or its card did not load
   releaseBlocked: (host: string) => Promise<void>,
@@ -84,9 +83,7 @@ export async function bootReservedInviteAccountProfile(
   .catch(showFailure);
   const showFailure = async(error: unknown) => {
     console.error('Could not restore the reserved account server profile', error);
-    await showBlocked(profile.host, error instanceof OwnServerKeyError ? 'Teagram.Server.OwnKeyMismatch' :
-      error instanceof OwnServerKeyListError ? 'Teagram.Server.LoadFailed' :
-        isStorageError(error) ? 'Teagram.Server.SaveFailed' : 'Teagram.Server.LockedUnreachable', retry);
+    await showBlocked(profile.host, serverFailureKey(error) || 'Teagram.Server.LockedUnreachable', retry);
   };
   const reject = async(reason: InviteIdentityRejection, message: string) => {
     await rejectPendingPrivateUsernameInviteHandoff(reason);
@@ -126,7 +123,9 @@ export async function bootReservedInviteAccountProfile(
     !isOwnServerHost(profile.host) && !pinMatches(resolved.server, profile.pin)) {
     // the server is not the confirmed one: the invite is dropped and the card says why
     await rejectPendingPrivateUsernameInviteHandoff('server-identity-mismatch');
-    await showBlocked(profile.host, 'Teagram.Server.KeyMismatch', retry);
+    const pin = resolved.pinState === 'mismatch' ? resolved.pin :
+      pinMatches(resolved.server, profile.pin) ? undefined : profile.pin;
+    await showBlocked(profile.host, 'Teagram.Server.KeyMismatch', retry, pin && {server: resolved.server, pin});
     return;
   }
   if(!await probeWebSocket(resolved.server.target.endpoint)) {

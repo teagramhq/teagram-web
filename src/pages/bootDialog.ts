@@ -5,7 +5,8 @@ let dialogId = 0;
 export type BootDialogOptions = {
   title: (string | Node)[],
   body: Node[],
-  action: (string | Node)[],
+  // none on a dialog that only tells
+  action?: (string | Node)[],
   cancel: (string | Node)[],
   danger?: boolean,
   vertical?: boolean,
@@ -45,10 +46,10 @@ export function showBootDialog({title, body, action, cancel, danger, vertical, s
       element.addEventListener('click', () => finish(accepted));
       return element;
     };
-    const actionButton = button(action, true);
-    if(danger) actionButton.dataset.danger = 'true';
+    const actionButton = action && button(action, true);
+    if(actionButton && danger) actionButton.dataset.danger = 'true';
     const cancelButton = button(cancel, false);
-    buttons.append(...(vertical ? [actionButton, cancelButton] : [cancelButton, actionButton]));
+    buttons.append(...(vertical ? [actionButton, cancelButton] : [cancelButton, actionButton]).filter(Boolean));
 
     dialog.append(heading, text, buttons);
     overlay.append(dialog);

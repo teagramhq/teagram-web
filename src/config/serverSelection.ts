@@ -416,6 +416,13 @@ export class OwnServerKeyListError extends Error {
   }
 }
 
+// What a failed check says on any card. Anything else is the caller's to tell
+export function serverFailureKey(error: unknown) {
+  if(error instanceof OwnServerKeyError) return 'Teagram.Server.OwnKeyMismatch' as const;
+  if(error instanceof OwnServerKeyListError) return 'Teagram.Server.LoadFailed' as const;
+  if(isStorageError(error)) return 'Teagram.Server.SaveFailed' as const;
+}
+
 // `beforePin` resolves once whatever may still supersede the attempt has had its say
 export async function resolveServerProfile(
   hostInput: string,

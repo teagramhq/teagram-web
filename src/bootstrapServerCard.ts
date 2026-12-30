@@ -10,9 +10,7 @@ import {
   getServerProfileId,
   isOwnServerHost,
   normalizeServerHost,
-  isStorageError,
   OwnServerKeyError,
-  OwnServerKeyListError,
   resolveServerProfile,
   SERVER_CHANGE_KEY,
   SERVER_CHOICE_KEY,
@@ -20,6 +18,7 @@ import {
   SERVER_REGISTER_AFTER_SELECTION_KEY,
   SERVER_RESTORE_FOCUS_KEY,
   SERVER_TARGET_KEY,
+  serverFailureKey,
   storeSavedServerTarget,
   writeServerPin
 } from '@config/serverSelection';
@@ -74,6 +73,7 @@ type Attempt = {signal: AbortSignal, current: () => boolean};
 // `false`, or the key shown when it is not an expected one, when the server could not be switched to,
 // which leaves the card to try again
 type OnSelected = (host: string) => Promise<boolean | void | OwnServerKeyError>;
+export type ChangedIdentity = {server: DiscoveredServer, pin: ServerPin};
 // what a press of "Next" or "Create account" asked for; a check the page starts by itself asks nothing
 type Pressed = {register: boolean, name: string};
 const NOT_PRESSED: Pressed = {register: false, name: ''};
@@ -87,10 +87,9 @@ function selectionError(error: unknown): BootShellString {
 }
 
 export function discoveryErrorKey(host: string, error: unknown): BootShellString {
-  if(error instanceof OwnServerKeyError) return 'Teagram.Server.OwnKeyMismatch';
-  if(error instanceof OwnServerKeyListError) return 'Teagram.Server.LoadFailed';
-  // discovery of Teagram's own server writes its pin, which the browser can refuse
-  if(isOwnServerHost(host) && isStorageError(error)) return 'Teagram.Server.SaveFailed';
+  const failure = serverFailureKey(error);
+  // only discovery of Teagram's own server writes its pin, which the browser can refuse
+  if(failure && (failure !== 'Teagram.Server.SaveFailed' || isOwnServerHost(host))) return failure;
   const message = error instanceof Error ? error.message : '';
   const status = /Server discovery failed \((\d+)\)/.exec(message);
   if(status) return Number(status[1]) >= 500 ? 'Teagram.Server.Unreachable' : 'Teagram.Server.Unsupported';
@@ -235,6 +234,18 @@ function fingerprintBlock(label: (string | Node)[], fingerprint: string) {
   }
   block.append(labelElement, value);
   return block;
+}
+
+// a server whose key is not the pinned one: what both are
+function identityChange(text: BootText, server: DiscoveredServer, pin: ServerPin) {
+  return [
+    paragraph(text('Teagram.Server.IdentityChanged', bold(server.host))),
+    createServerEndpointBlock('Pinned WSS endpoint', pin.endpoint),
+    createServerEndpointBlock('Current WSS endpoint', server.target.endpoint),
+    fingerprintBlock(text('Teagram.Server.PinnedFingerprint'), pin.key_fingerprint),
+    fingerprintBlock(text('Teagram.Server.PresentedFingerprint'), server.spkiFingerprint),
+    paragraph(text('Teagram.Server.IdentityBlocked'))
+  ];
 }
 
 export function createServerCard(dependencies: ServerCardDependencies) {
@@ -939,15 +950,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       view.show();
       const proceed = await showBootDialog({
         title: text('Teagram.Server.IdentityTitle'),
-        body: [
-          paragraph(text('Teagram.Server.IdentityChanged', bold(server.host))),
-          createServerEndpointBlock('Pinned WSS endpoint', pin.endpoint),
-          createServerEndpointBlock('Current WSS endpoint', server.target.endpoint),
-          fingerprintBlock(text('Teagram.Server.PinnedFingerprint'), pin.key_fingerprint),
-          fingerprintBlock(text('Teagram.Server.PresentedFingerprint'), server.spkiFingerprint),
-          paragraph(text('Teagram.Server.IdentityBlocked')),
-          paragraph(text('Teagram.Server.IdentityCancel'))
-        ],
+        body: [...identityChange(text, server, pin), paragraph(text('Teagram.Server.IdentityCancel'))],
         action: text('Teagram.Server.IdentityContinue'),
         cancel: text('Cancel'),
         vertical: true,
@@ -1384,10 +1387,11 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       };
     },
 
-    // K1, and a tab whose server cannot be verified: the card, the reason, and "Try again"
-    async blocked(host: string, key: BootShellString, retry: () => void) {
-      const {view} = await getCard();
-      begin();
+    // K1, and a tab whose server cannot be verified: the card, the reason, and "Try again". Another
+    // server's `changed` key is shown over it, with nothing to accept or forget
+    async blocked(host: string, key: BootShellString, retry: () => void, changed?: ChangedIdentity) {
+      const {view, text} = await getCard();
+      const attempt = begin();
       cardHost = host;
       // one check at a time: a late success would open a socket behind a newer one's refusal
       onSubmit = () => {
@@ -1397,6 +1401,14 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       onCreateAccount = onCancel = onFoot = onHostInput = onLink = onOtherLink = cancelPressed = () => {};
       view.update({serverLine: isOwnServerHost(host) ? undefined : host, error: {key}, retry: true});
       view.show();
+      if(!changed || isOwnServerHost(host)) return;
+      void showBootDialog({
+        title: text('Teagram.Server.IdentityTitle'),
+        body: identityChange(text, changed.server, changed.pin),
+        cancel: text('Cancel'),
+        vertical: true,
+        signal: attempt.signal
+      });
     }
   };
 }

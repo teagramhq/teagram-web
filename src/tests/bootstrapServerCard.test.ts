@@ -2040,6 +2040,34 @@ describe('"Try again" on the blocked card', () => {
   });
 });
 
+describe('a blocked card for a server whose key is not the pinned one', () => {
+  const changed = (host: string) => {
+    const {server, pin} = profile(host, 'mismatch');
+    return {server: server as never, pin};
+  };
+
+  it('never shows the keys of Teagram\'s own server', async() => {
+    const {card} = await setup();
+
+    await card.blocked(OWN, 'Teagram.Server.KeyMismatch', () => {}, changed(OWN));
+
+    expect(mocks.showBootDialog).not.toHaveBeenCalled();
+  });
+
+  it('closes the dialog of one check when the next one starts', async() => {
+    mocks.showBootDialog.mockReturnValue(new Promise(() => {}));
+    const {card} = await setup();
+
+    await card.blocked(OTHER, 'Teagram.Server.KeyMismatch', () => {}, changed(OTHER));
+    const [{signal}] = mocks.showBootDialog.mock.lastCall;
+    expect(signal.aborted).toBe(false);
+    await card.blocked(OTHER, 'Teagram.Server.LockedUnreachable', () => {});
+
+    expect(signal.aborted).toBe(true);
+    expect(mocks.showBootDialog).toHaveBeenCalledOnce();
+  });
+});
+
 describe('a link opened while the server field is idle', () => {
   it.each([
     ['a chat link', chatLink('third.example'), (_capture: unknown, link: string) => openInAddressBar(link)],

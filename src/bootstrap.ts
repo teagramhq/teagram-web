@@ -13,12 +13,10 @@ import {
   getServerProfileId,
   isOwnServerHost,
   isServerSelectionOrigin,
-  isStorageError,
   normalizeServerHost,
-  OwnServerKeyError,
-  OwnServerKeyListError,
   pinMatches,
   resolveServerProfile,
+  serverFailureKey,
   setServerSelectionAction,
   writeServerPin
 } from '@config/serverSelection';
@@ -42,7 +40,7 @@ import {dropWaitingLink, isUnreadableLink, refuseOpenedLinks, refuseServerLink} 
 import {cancelCarriedPress, storeUsernameDraft} from '@helpers/serverUsername';
 import {hotListen} from '@helpers/hotModule';
 import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
-import type {ServerCard} from './bootstrapServerCard';
+import type {ChangedIdentity, ServerCard} from './bootstrapServerCard';
 import type {BootShellString} from '@config/bootShell';
 
 // Never called, and nothing here may call it: this popup starts the app's workers. A lazy import of it
@@ -394,18 +392,16 @@ async function routeCrossServerFragmentFromBootstrap(fragment: string, allowCapt
 // A site locked to one server: its card carries the reason and "Try again", and leads to no choice.
 async function bootConfiguredServer(config: {server: string, autoGuest: boolean}, beforeApp?: () => Promise<unknown>) {
   setConnectPolicy(config.server);
-  const block = async(error?: unknown, reason?: BootShellString) => {
+  const block = async(error?: unknown, reason?: BootShellString, changed?: ChangedIdentity) => {
     if(error) console.error('Could not connect to the configured server', error);
     const card = await getServerCard();
     const unsupported = error instanceof Error && /not a Teagram server|discovery failed \(4/i.test(error.message);
     await card.blocked(
       config.server,
-      reason || (error instanceof OwnServerKeyError ? 'Teagram.Server.OwnKeyMismatch' :
-        error instanceof OwnServerKeyListError ? 'Teagram.Server.LoadFailed' :
-        isStorageError(error) ? 'Teagram.Server.SaveFailed' :
-          unsupported ? 'Teagram.Server.Unsupported' : 'Teagram.Server.LockedUnreachable'),
+      reason || serverFailureKey(error) || (unsupported ? 'Teagram.Server.Unsupported' : 'Teagram.Server.LockedUnreachable'),
       // detached from startup: what it throws is told on the card
-      () => void bootConfiguredServer(config, beforeApp).catch(block)
+      () => void bootConfiguredServer(config, beforeApp).catch(block),
+      changed
     );
   };
 
@@ -417,10 +413,10 @@ async function bootConfiguredServer(config: {server: string, autoGuest: boolean}
     return;
   }
 
-  const {server: discovered, pinState, id} = profile;
+  const {server: discovered, pin, pinState, id} = profile;
   if(pinState === 'mismatch') {
     if(beforeApp) await rejectPendingPrivateUsernameInviteHandoff('server-identity-mismatch');
-    await block(undefined, 'Teagram.Server.KeyMismatch');
+    await block(undefined, 'Teagram.Server.KeyMismatch', {server: discovered, pin});
     return;
   }
 
@@ -450,8 +446,8 @@ async function bootReservedInviteAccountProfile(profile: PrivateUsernameInviteAc
     probeWebSocket,
     showPanel,
     addError,
-    async showBlocked(host, key, retry) {
-      await (await getServerCard()).blocked(host, key, retry);
+    async showBlocked(...args) {
+      await (await getServerCard()).blocked(...args);
     },
     releaseBlocked: standByServerCard,
     startPrivateUsernameInviteHandoff,
