@@ -303,6 +303,44 @@ describe('the attach menu around the lazy rich editor', () => {
     expect(document.querySelector('.btn-menu.active')).toBeNull();
   });
 
+  // through the real edit path, whose target is what a choice from the menu would write into
+  async function startEditing(input: ChatInput, chat: ReturnType<typeof mountComposer>['chat']) {
+    Object.assign(chat, {
+      getMessage: () => ({_: 'message', mid: 1, peerId: chat.peerId, message: 'edited', pFlags: {}})
+    });
+    // the harness mounts no placeholder and no plate above the field
+    (input as any).getPlaceholderParams = async(): Promise<undefined> => undefined;
+    input.setTopInfo = vi.fn();
+    await input.initMessageEditing(1);
+    expect(input.editMsgId).toBe(1);
+  }
+
+  test('shows no menu where an edit starts while its map check is pending', async() => {
+    const {input, chat} = mountComposer();
+    const available = deferredPromise<boolean>();
+    const check = vi.fn(() => available);
+    rootScope.managers.appMessagesManager.isRichMessageMapAvailable = check;
+    simulateClick(input.attachMenu);
+    await vi.waitFor(() => expect(check).toHaveBeenCalled());
+    await startEditing(input, chat);
+    available.resolve(true);
+
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(document.querySelector('.btn-menu.active')).toBeNull();
+  });
+
+  test('inserts no place where an edit started under the open menu', async() => {
+    const {input, chat} = mountComposer();
+    const {location} = await openAttachMenu(input);
+    await startEditing(input, chat);
+    const load = vi.spyOn(input as any, 'ensureRichMessageInput');
+    simulateClick(location);
+
+    expect(load).not.toHaveBeenCalled();
+    expect(showRichMessageLocationPicker).not.toHaveBeenCalled();
+    expect(toastNew).not.toHaveBeenCalled();
+  });
+
   test('keeps a just closed menu shut over a screen opened while it reopens', async() => {
     const {input, appImManager} = mountComposer();
     await openAttachMenu(input);

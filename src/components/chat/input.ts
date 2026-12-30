@@ -1515,6 +1515,8 @@ export default class ChatInput {
       richMessageAction: 'location',
       textElement: createAttachPremiumLabel('AttachLocation'),
       onClick: async() => {
+        // a menu already open when the edit started still lists this
+        if(this.editMsgId) return;
         const wasMounted = !!this.richMessageInput;
         if(!await this.loadMessageInputForAttach((input) => input.canWriteRich)) return;
         // the place goes after what the field holds
@@ -5931,6 +5933,8 @@ export default class ChatInput {
             this.updateMessageInputPlaceholder({key: oldKey, args: oldArgs});
           };
         }
+        // a menu checked, or a choice made, for the field before this edit would now write into it
+        this.attachChoice.clean();
         this.editMsgId = mid;
         this.editMessage = message;
         input = undefined;
