@@ -29,7 +29,6 @@ import isCollectibleUsername from '@appManagers/utils/peers/isCollectibleUsernam
 import {appState, useAppConfig} from '@stores/appState';
 import {useCommunity, useCommunityFull} from '@stores/communities';
 import detectLanguageForTranslation from '@helpers/detectLanguageForTranslation';
-import usePeerTranslation from '@hooks/usePeerTranslation';
 import getWebFileLocation from '@helpers/getWebFileLocation';
 import CheckboxFieldTsx from '@components/checkboxFieldTsx';
 import {subscribeOn} from '@helpers/solid/subscribeOn';
@@ -1009,9 +1008,8 @@ PeerProfile.Location = () => {
 
 PeerProfile.Bio = () => {
   const context = useContext(PeerProfileContext);
-  const {i18n, showPremiumPopup, HotReloadGuard, I18n, wrapRichText, toast} = useHotReloadGuard();
+  const {i18n, HotReloadGuard, I18n, wrapRichText, toast} = useHotReloadGuard();
   const appConfig = useAppConfig();
-  const peerTranslation = usePeerTranslation(context.peerId);
 
   const about = createMemo(() => context.fullPeer?.about);
   const bioLanguagePromise = createMemo(() => detectLanguageForTranslation(about()));

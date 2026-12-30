@@ -15,17 +15,13 @@ function _usePeerTranslation(peerId: PeerId) {
   const peer = usePeer(() => peerId);
   const peerLanguage = usePeerLanguage(() => peerId, true);
 
-  const canTranslate = (manual?: boolean) => {
+  /** Whether the server translates a chat's messages as they come. */
+  const canTranslate = () => {
     if(appState.appConfig.freeze_since_date) {
       return false;
     }
 
-    const appConfig = appState?.appConfig;
-    if((manual ? appConfig?.translations_manual_enabled : appConfig?.translations_auto_enabled) !== 'enabled') {
-      return false;
-    }
-
-    return true;
+    return appState.appConfig?.translations_auto_enabled === 'enabled';
   };
 
   const shouldShow = createMemo<boolean | undefined>(() => {

@@ -7,6 +7,7 @@ import {AppPeersManager} from '@appManagers/appPeersManager';
 import rootScope from '@lib/rootScope';
 import {getMiddleware} from '@helpers/middleware';
 import contextMenuController from '@helpers/contextMenuController';
+import {setAppStateSilent} from '@stores/appState';
 
 // * what a message's menu and the send button's menu offer of the things the server cannot do, and keep
 
@@ -19,6 +20,11 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@environment/standalone', () => ({default: false}));
+vi.mock('@stores/appSettings', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@stores/appSettings')>(),
+  useAppSettings: () => [{translations: {showInMenu: true, doNotTranslate: [] as string[]}}]
+}));
+vi.mock('@lib/tinyld/detect', () => ({default: async() => 'fr'}));
 vi.mock('@stores/appState', async(importOriginal) => ({
   ...await importOriginal<typeof import('@stores/appState')>(),
   useIsFrozen: () => false
@@ -137,6 +143,21 @@ describe.each([
   it.each([undefined, true as const])('offers neither to those who may not (pinned: %s)', async(pinned) => {
     expect(await entries(false, pinned)).toEqual({});
   });
+});
+
+it.each([
+  ['off', undefined, false],
+  ['on', 'enabled' as const, true]
+])('Translate Message is offered only while translation is on: %s', async(_, translations, offered) => {
+  setAppStateSilent('appConfig', {translations_manual_enabled: translations} as any);
+  rootScope.myId = (1 as UserId).toPeerId(false);
+  const menu = new ChatContextMenu({type: ChatType.Chat, appConfig: {}} as any, {} as any) as any;
+  Object.assign(menu, {message: {_: 'message', mid: 7, message: 'Bonjour tout le monde', pFlags: {}}});
+  menu.setButtons();
+  menu.messageLanguage = await menu.getMessageLanguage();
+
+  const translate = menu.buttons.find((button: any) => button.text === 'TranslateMessage');
+  expect(!!await translate.verify()).toBe(offered);
 });
 
 it('the menu of a tag on an old saved message says the server does not have the feature, and does not open', () => {
