@@ -156,8 +156,8 @@ export default function showStarGiftValuePopup(options: {
           </div>
 
         </PopupElement.Body>
-        <PopupElement.Footer class={/* @once */ styles.footer}>
-          {!!value.fragment_listed_count && (
+        {!!value.fragment_listed_count && (
+          <PopupElement.Footer class={/* @once */ styles.footer}>
             <PopupElement.FooterButton
               color="secondary"
               callback={() => safeWindowOpen(value.fragment_listed_url)}
@@ -179,8 +179,8 @@ export default function showStarGiftValuePopup(options: {
                 ]}
               />
             </PopupElement.FooterButton>
-          )}
-        </PopupElement.Footer>
+          </PopupElement.Footer>
+        )}
       </PopupElement>
     );
   });

@@ -77,11 +77,21 @@ it('a received gift names its sender, with no button to send one back', async() 
 });
 
 it('an attribute of a collectible gift says the server does not have the feature', async() => {
+  // * the server has no gift values either, and the gift still opens
+  const getGiftValue = vi.fn(async() => { throw {type: 'INPUT_METHOD_INVALID'}; });
+  const appGiftsManager = new Proxy({getGiftValue} as any, {
+    get: (target, name: string) => target[name] ?? anything()
+  });
+  rootScope.managers = new Proxy({appGiftsManager} as any, {
+    get: (target, name: string) => target[name] ?? anything()
+  });
+
   showStarGiftInfoPopup({gift: myUniqueStarGift});
   const info = await popup('.popup-star-gift-info');
 
   info.querySelector<HTMLElement>('.popup-star-gift-info-attribute-clickable').click();
 
+  expect(getGiftValue).toHaveBeenCalled();
   expect(mocks.showSendGiftPopup).not.toHaveBeenCalled();
   expect(featureUnavailable).toHaveBeenCalled();
 });
@@ -92,6 +102,8 @@ it('the value of a collectible gift offers no gifts on sale', async() => {
 
   expect(value.textContent).toContain('StarGiftValueAboutLastTelegram');
   expect(value.textContent).not.toContain('StarGiftViewResaleTelegram');
+  // * nothing is listed on Fragment either: no button, and no room kept for one
+  expect(value.querySelector('.popup-footer')).toBeNull();
 });
 
 it('a channel that would have to be boosted to wear a gift says the server does not have the feature', async() => {

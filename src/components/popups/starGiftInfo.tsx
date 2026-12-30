@@ -1293,7 +1293,11 @@ export default function showStarGiftInfoPopup(options: {
     const managers = bindManagersToSession(rootScope.managers);
     const raw = myGift.raw;
     const [value, canManageGifts] = await Promise.all([
-      raw._ === 'starGiftUnique' ? rootScope.managers.appGiftsManager.getGiftValue(raw.slug) : Promise.resolve(null),
+      raw._ === 'starGiftUnique' ? rootScope.managers.appGiftsManager.getGiftValue(raw.slug).catch((err: unknown): null => {
+        // * a server without gift values: the gift opens without one
+        if((err as {type?: string})?.type !== 'INPUT_METHOD_INVALID') throw err;
+        return null;
+      }) : Promise.resolve(null),
       myGift.ownerId !== undefined ? getCanManagePeerGifts(myGift.ownerId) : Promise.resolve(false)
     ]);
     if(cancelled) {
