@@ -1651,6 +1651,7 @@ export default class ChatInput {
     const attachMenuButtons = this.attachMenuButtons.slice();
     this.attachMenu = new AttachMenuButton;
     let isAttachMenuWanted: () => boolean;
+    let attachMenuEditMsgId: number;
 
     ButtonMenuToggle({
       container: this.attachMenu,
@@ -1719,13 +1720,16 @@ export default class ChatInput {
         this.attachMenuButtons.splice(0, this.attachMenuButtons.length, ...buttons);
       },
       onOpen: () => {
+        attachMenuEditMsgId = this.editMsgId;
         this.emoticonsDropdown?.toggle(false);
         this.onMenuToggle?.(true);
       },
       onClose: () => {
         this.onMenuToggle?.(false);
       },
-      canOpen: () => isAttachMenuWanted?.() ?? true
+      canOpen: () => isAttachMenuWanted?.() ?? true,
+      // the entries differ between messages being edited, and between editing and not
+      canReuse: () => attachMenuEditMsgId === this.editMsgId
     });
     this.attachMenu.classList.add('attach-file');
 

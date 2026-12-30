@@ -343,6 +343,17 @@ describe('the attach menu around the lazy rich editor', () => {
     expect(toastNew).not.toHaveBeenCalled();
   });
 
+  test('rebuilds a menu reopened right after an edit closed it, without Location', async() => {
+    const {input, chat} = mountComposer();
+    await openAttachMenu(input);
+    await startEditing(input, chat);
+    // sooner than a closed menu is thrown away
+    const {article, location} = await openAttachMenu(input);
+    expect(article).toBeDefined();
+    expect(location).toBeUndefined();
+    expect(document.querySelectorAll('.btn-menu')).toHaveLength(1);
+  });
+
   test('keeps a just closed menu shut over a screen opened while it reopens', async() => {
     const {input, appImManager} = mountComposer();
     await openAttachMenu(input);

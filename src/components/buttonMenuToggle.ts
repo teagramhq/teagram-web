@@ -113,7 +113,8 @@ export default function ButtonMenuToggle({
   appendTo,
   floatingDirection,
   positionPadding,
-  canOpen
+  canOpen,
+  canReuse
 }: {
   buttonOptions?: Parameters<typeof ButtonIcon>[1],
   listenerSetter?: ListenerSetter,
@@ -130,7 +131,9 @@ export default function ButtonMenuToggle({
   icon?: (string & {}) | Icon,
   positionPadding?: MenuPositionPadding,
   // * asked once more right before the menu shows: false drops an open its trigger outlived
-  canOpen?: () => boolean
+  canOpen?: () => boolean,
+  // * false rebuilds a menu kept since it was closed, whose entries no longer hold
+  canReuse?: () => boolean
 }) {
   const resolvedButtonOptions = buttonOptions ? {...buttonOptions} : {};
   // Without the a11y layer a toggle given button options is a <div>, as it was
@@ -168,6 +171,18 @@ export default function ButtonMenuToggle({
   const previousButtons = buttons.slice();
 
   let element: HTMLElement, closeTimeout: number, tempId = 0;
+  const discardMenu = () => {
+    onCloseAfter?.();
+    closeTimeout = undefined;
+    listenerSetter.removeAll();
+    buttons.forEach((button) => {
+      try {button.dispose?.();} catch{}
+      button.element = undefined;
+    });
+    canDeleteTextElementsOnClose.forEach((button) => delete button.textElement);
+    element.remove();
+  };
+
   ButtonMenuToggleHandler({
     el: button,
     onOpen: async(e) => {
@@ -177,7 +192,9 @@ export default function ButtonMenuToggle({
       if(_tempId !== tempId || canOpen?.() === false) return;
       if(closeTimeout) {
         clearCloseTimeout();
-        if(element?.isConnected) {
+        if(canReuse?.() === false) {
+          discardMenu();
+        } else if(element?.isConnected) {
           return element;
         }
       }
@@ -257,17 +274,7 @@ export default function ButtonMenuToggle({
       clearCloseTimeout();
       onClose?.();
 
-      closeTimeout = window.setTimeout(() => {
-        onCloseAfter?.();
-        closeTimeout = undefined;
-        listenerSetter.removeAll();
-        buttons.forEach((button) => {
-          try {button.dispose?.();} catch{}
-          button.element = undefined;
-        });
-        canDeleteTextElementsOnClose.forEach((button) => delete button.textElement);
-        element.remove();
-      }, 300);
+      closeTimeout = window.setTimeout(discardMenu, 300);
     }
   });
 
