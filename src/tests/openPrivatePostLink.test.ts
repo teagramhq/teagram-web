@@ -23,7 +23,7 @@ vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
 import {INTERNAL_LINK_TYPE} from '@/lib/internalLink';
 import {openFragmentHash} from '@/lib/fragmentLinkOpen';
 import {openPrivatePostLink, openPrivatePostLinkOrThrow} from '@/lib/openPrivatePostLink';
-import {setCurrentAccount} from '@lib/accounts/getCurrentAccount';
+import {setAccountSwitchingTo, setCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import appNavigationController from '@components/appNavigationController';
 import {encodeFragmentLink} from '@/tests/helpers/fragmentLink';
 
@@ -162,10 +162,11 @@ const openFromAddressBar = () => {
   return openFragmentHash(fragment, true);
 };
 const click = () => openPrivatePostLink(link);
-function clickLink(href: string, peerId?: PeerId) {
+function clickLink(href: string, peerId?: PeerId, threadId?: number) {
   const anchor = document.createElement('a');
   anchor.href = href;
   if(peerId) anchor.dataset.peerId = '' + peerId;
+  if(threadId) anchor.dataset.threadId = '' + threadId;
   anchor.addEventListener('click', (e) => e.preventDefault());
   document.body.append(anchor);
   anchor.click();
@@ -195,6 +196,7 @@ describe('open private post links', () => {
   afterEach(async() => {
     // let what is still pending run out, so that it cannot reach the next test
     await wait(60_000);
+    setAccountSwitchingTo(undefined);
     setCurrentAccount(1);
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -693,13 +695,122 @@ describe('open private post links', () => {
 
     click();
     await wait();
-    expect(opened()[0].dropped()).toBe(false);
+    expect(opened()[0].dropped({peerId: PEER_ID})).toBe(false);
     await end();
 
-    expect(opened()[0].dropped()).toBe(true);
+    expect(opened()[0].dropped({peerId: PEER_ID})).toBe(true);
     expect(app.chat.bubbles.setPeerTempId).toBe(0);
     expect(app.setPeer).not.toHaveBeenCalled();
     expect(app.setInnerPeer).not.toHaveBeenCalled();
+  });
+
+  // * the tab still shows the account that opened the link, and the app would open the post there
+  it('drops the chat, without a word, when an account switch gets under way while it is looked up', async() => {
+    chats.set(CHANNEL_ID, channel);
+    let reach: () => void;
+    let dropped: boolean;
+    mocks.appImManager.op = vi.fn((options: any) => new Promise<void>((resolve) => reach = () => {
+      dropped = options.dropped({peerId: PEER_ID});
+      resolve();
+    }));
+
+    openFromAddressBar();
+    await wait();
+    setAccountSwitchingTo(2);
+    reach();
+    await wait(20_000);
+
+    expect(dropped).toBe(true);
+    expect(toasts()).toEqual([]);
+    expect(location.hash).toBe(fragment);
+  });
+
+  describe('a post in a forum topic', () => {
+    const TOPIC = OFFSET + 5;
+    const OTHER_TOPIC = OFFSET + 9;
+    // * the topic is looked up, then the chat takes it, then it renders
+    let reach: () => void;
+    let render: () => void;
+    let dropped: boolean;
+    let done: () => void;
+
+    beforeEach(() => {
+      const app = mocks.appImManager;
+      chats.set(CHANNEL_ID, channel);
+      dropped = undefined;
+      app.chat.peerId = PEER_ID;
+      app.op = vi.fn((options: any) => new Promise<void>((resolve) => {
+        render = resolve;
+        reach = () => {
+          dropped = options.dropped({peerId: PEER_ID, threadId: TOPIC});
+          if(dropped) return resolve();
+          // * a topic has a chat of its own
+          app.chat = {...createChat(PEER_ID), threadId: TOPIC};
+          dispatch('peer_changing', app.chat);
+        };
+      }));
+      done = vi.fn();
+      openPrivatePostLinkOrThrow(link).then(done, () => {});
+    });
+
+    // * the last number is how often the chat still opening is closed: a click comes before the app
+    // * has moved anywhere, as for a link clicked to another chat
+    const switches: [string, () => void, number][] = [
+      ['another topic is opened', () => {
+        const {chat} = mocks.appImManager;
+        dispatch('peer_changing', chat);
+        chat.threadId = OTHER_TOPIC;
+      }, 0],
+      ['another topic is returned to', () => {
+        const app = mocks.appImManager;
+        const from = app.chat;
+        app.chat = {...createChat(PEER_ID), threadId: OTHER_TOPIC};
+        dispatch('chat_changing', {from, to: app.chat});
+      }, 0],
+      ['the row of another topic is clicked', () => clickLink('#' + PEER_ID, PEER_ID, OTHER_TOPIC), 1]
+    ];
+
+    it.each(switches)('is not opened when %s while the topic is looked up', async(_, change) => {
+      await wait();
+
+      change();
+      await wait();
+      reach();
+      await wait(20_000);
+
+      expect(dropped).toBe(true);
+      expect(done).not.toHaveBeenCalled();
+      expect(toasts()).toEqual([]);
+      expect(mocks.appImManager.setPeer).not.toHaveBeenCalled();
+      expect(mocks.appImManager.setInnerPeer).not.toHaveBeenCalled();
+    });
+
+    it.each(switches)('lands nowhere, without a word, when %s before the render', async(_, change, closed) => {
+      await wait();
+      reach();
+      await wait();
+
+      change();
+      await wait();
+      render();
+      await wait(20_000);
+
+      expect(done).not.toHaveBeenCalled();
+      expect(toasts()).toEqual([]);
+      expect(mocks.appImManager.setPeer).toHaveBeenCalledTimes(closed);
+      expect(mocks.appImManager.setInnerPeer).not.toHaveBeenCalled();
+    });
+
+    it('is not called off by its own change to that topic', async() => {
+      await wait();
+      reach();
+      await wait();
+      render();
+      await wait();
+
+      expect(dropped).toBe(false);
+      expect(done).toHaveBeenCalled();
+    });
   });
 
   describe('a pending opening', () => {
@@ -715,6 +826,12 @@ describe('open private post links', () => {
         const {chat} = mocks.appImManager;
         dispatch('peer_changing', chat);
         chat.peerId = 7;
+      }],
+      ['a topic of the chat is opened', () => {
+        const {chat} = mocks.appImManager;
+        dispatch('peer_changing', chat);
+        chat.peerId = PEER_ID;
+        chat.threadId = OFFSET + 9;
       }],
       ['the previous chat is returned to', () => {
         dispatch('chat_changing', {from: mocks.appImManager.chat, to: {peerId: 7}});

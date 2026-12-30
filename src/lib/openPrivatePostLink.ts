@@ -29,8 +29,10 @@ type Opening = {
   // * the app has been asked to open the chat, and `moving` until it answers
   shown: boolean,
   moving?: boolean,
-  // * the chat the link leads to: opening any other one cancels
+  // * the chat the link leads to, and its topic or thread once the app is about to open it: going
+  // * anywhere else cancels
   peerId: PeerId,
+  threadId?: number,
   // * what the user had on screen when it was asked
   from?: {chat: Chat, peerId: PeerId, change: number},
   // * the closing of a chat that did not end in its post
@@ -75,14 +77,19 @@ function closeChat(reopen?: () => Promise<unknown>) {
   .catch((error: unknown) => log.error('closing the chat failed', error));
 }
 
+type Destination = {peerId?: PeerId, threadId?: number, monoforumThreadId?: PeerId};
+const leadsTo = ({peerId, threadId}: Opening, to: Destination) =>
+  to.peerId === peerId && to.threadId === threadId && !to.monoforumThreadId;
+
 /**
  * Stops a chat that is still opening when its link is given up: what of it is still on its way lands
  * nowhere, and the next opening of the chat starts over.
  */
-function abandon({peerId, from}: Opening) {
+function abandon(opening: Opening) {
+  const {peerId, from} = opening;
   const {chat} = appImManager;
   // * not reached yet, which `dropped` sees to, or something else has taken its place
-  if(chat.peerId !== peerId || (chat === from.chat && chat.bubbles?.setPeerTempId === from.change)) return;
+  if(!leadsTo(opening, chat) || (chat === from.chat && chat.bubbles?.setPeerTempId === from.change)) return;
   chat.bubbles.setPeerTempId++;
   chat.peerChangeFailed = true;
 
@@ -233,15 +240,17 @@ export async function openPrivatePostLinkOrThrow(link: InternalLink.InternalLink
   // * another chat or link opened meanwhile takes the place of this one
   const onClick = (e: Event) => {
     const anchor = (e.target as Element).closest?.<HTMLElement>('a[href]');
+    if(!anchor) return;
+    const {peerId, threadId} = anchor.dataset;
     // * the chat list's row of the very chat that is opening asks for nothing else
-    if(anchor && anchor.dataset.peerId !== '' + opening.peerId) cancel();
+    if(!leadsTo(opening, {peerId: +peerId, threadId: threadId ? +threadId : undefined})) cancel();
   };
   // * the chat is told before it takes the peer
   const onPeerChanging = (chat: Chat) => queueMicrotask(() => {
-    if(chat === appImManager.chat && chat.peerId !== opening.peerId) cancel();
+    if(chat === appImManager.chat && !leadsTo(opening, chat)) cancel();
   });
   const onChatChanging = ({to}: {to: Chat}) => {
-    if(to.peerId && to.peerId !== opening.peerId) cancel();
+    if(to.peerId && !leadsTo(opening, to)) cancel();
   };
   document.addEventListener('click', onClick, true);
   appImManager.addEventListener('peer_changing', onPeerChanging);
@@ -252,12 +261,19 @@ export async function openPrivatePostLinkOrThrow(link: InternalLink.InternalLink
     const {chat} = appImManager;
     opening.from = {chat, peerId: chat.peerId, change: chat.bubbles?.setPeerTempId};
     opening.shown = opening.moving = true;
-    return ask(appImManager.op({...options, waitForRender: true, quiet: true, dropped: () => opening.over}))
+    // * the app's own lookups are behind once it asks: an account switch can have begun during them
+    const dropped = (to: Destination) => {
+      if(opening.over || isSessionLeaving(session)) return true;
+      opening.threadId = to.threadId;
+      return false;
+    };
+    return ask(appImManager.op({...options, waitForRender: true, quiet: true, dropped}))
     .finally(() => opening.moving = false);
   };
 
   try {
     await Promise.race([open(managers, link, chatId, numericChannelId.toUserId(), opening, move), stopped]);
+    if(isSessionLeaving(session)) throw CANCELLED;
   } catch(error) {
     if(error === CANCELLED || isSessionLeaving(session)) throw CANCELLED;
     const {chat} = appImManager;

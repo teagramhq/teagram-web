@@ -231,8 +231,8 @@ export type ChatSetPeerOptions = {
   waitForRender?: boolean,
   /** the caller reports a failed opening itself, so the chat shows no toast of its own for it */
   quiet?: boolean,
-  /** whether the caller has given the opening up meanwhile: nothing opens then */
-  dropped?: () => boolean,
+  /** whether the caller has given the opening up meanwhile: nothing opens then. Told where it would open */
+  dropped?: (to: {peerId: PeerId, threadId?: number}) => boolean,
   messages?: MyMessage[]
 } & Partial<ChatSearchKeys>;
 
@@ -3844,7 +3844,7 @@ export class AppImManager extends EventListenerBase<{
 
     const session = getAccountSession();
     peerId = options.peerId = await this.getPeerMigratedTo(peerId) || peerId;
-    if(isSessionLeaving(session) || options.dropped?.()) return;
+    if(isSessionLeaving(session) || options.dropped?.(options)) return;
 
     if(!options.type) {
       if(options.threadId) {

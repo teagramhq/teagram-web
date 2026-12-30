@@ -82,8 +82,11 @@ it.each([[true, 0], [false, 1]])('opens nothing for a caller that has given up: 
     setPeer: vi.fn()
   }) as AppImManager;
 
-  await manager.setInnerPeer({peerId: -42 as PeerId, dropped: () => dropped});
+  const ask = vi.fn(() => dropped);
 
+  await manager.setInnerPeer({peerId: -42 as PeerId, dropped: ask});
+
+  expect(ask).toHaveBeenCalledWith(expect.objectContaining({peerId: -42}));
   expect(manager.setPeer).toHaveBeenCalledTimes(opened);
 });
 
