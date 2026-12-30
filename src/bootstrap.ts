@@ -295,6 +295,8 @@ const openedLinkSinceStartup = () => linkOpened || getPrivateUsernameInviteCaptu
 // is in the address already is newer too
 function leaveOlderInviteForNewerLink() {
   if(!window.name.startsWith(PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX)) return;
+  // an invite the page was opened with left the address for memory before startup counted captures
+  linkOpened ||= !!getCapturedPrivateUsernameInvite();
   const onLink = (): void => {
     // does nothing once the name is off the window
     if(openedLinkSinceStartup() || location.hash.startsWith('#~')) discardPrivateUsernameInviteHandoff();

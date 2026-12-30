@@ -313,6 +313,44 @@ describe('a handoff tab that starts with a link already in its address', () => {
     await expectOnlyTheLink(taken, link);
     expect(await transferred).toBe(true);
   });
+
+  // an invite leaves the address as the page reads it, before startup begins
+  it.each([
+    ['an account tab', OWN, undefined, async(): Promise<string> => {
+      await sendFromSignedInApp();
+      return '/?account=2';
+    }],
+    ['a linked tab', OTHER, OTHER, async(): Promise<string> => {
+      mocks.getRuntimeServerId.mockReturnValue('custom-' + 'a'.repeat(64));
+      const {preparePrivateUsernameInviteAccountHandoff} = await import('@helpers/privateUsernameInviteHandoff');
+      const handoff = preparePrivateUsernameInviteAccountHandoff(SECRET, window, {targetHost: OTHER, timeoutMs: RETRYABLE_INVITE_HANDOFF_TIMEOUT_MS});
+      void handoff.transferTo(new URL('/?__tg_cross_server_profile=1', location.origin));
+      sessionStorage.setItem(CROSS_SERVER_PROFILE_CONTEXT_KEY, JSON.stringify({host: OTHER, ready: false}));
+      return '/?__tg_cross_server_profile=1';
+    }]
+  ] as const)('keeps %s open for the newer invite in its address, past the older one\'s timeout', async(_name, host, linkHost, send) => {
+    const taken = appTakingTheInvite();
+    const newer = inviteLink(linkHost);
+    const id = host === OWN ? 'default' : 'custom-' + 'a'.repeat(64);
+    mocks.resolveServerProfile.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(profile(host, id));
+    vi.useFakeTimers({shouldAdvanceTime: true});
+    const url = await send();
+    account.arrive(url);
+    // the address the page is opened with: past the capture an earlier test put on `history`
+    History.prototype.replaceState.call(history, history.state, '', url + newer);
+
+    await start();
+    await vi.waitFor(() => expect(button('Try again')).toBeDefined());
+
+    expect(account.sender.postMessage).toHaveBeenCalledExactlyOnceWith(inviteDropped(), expect.any(String));
+    await vi.advanceTimersByTimeAsync(RETRYABLE_INVITE_HANDOFF_TIMEOUT_MS);
+    expect(account.tab.close).not.toHaveBeenCalled();
+
+    button('Try again').click();
+    await vi.waitFor(() => expect(taken).toHaveBeenCalledOnce());
+    expect(await taken.mock.results[0].value).toBe(newer);
+    expect(account.tab.postMessage).not.toHaveBeenCalled();
+  });
 });
 
 describe('an account tab that "Try again" brought to the app\'s passcode lock', () => {
