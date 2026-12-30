@@ -43,10 +43,9 @@ import SidebarSlider from '../slider';
 import InputField from '@components/inputField';
 import confirmationPopup from '@components/confirmationPopup';
 import showChooseStoryPopup from '@components/popups/chooseStoryPopup';
-import {createAddToAlbumSubmenuTrigger, openCreateAlbumPopup} from '@components/stories/albums';
+import {createAddToAlbumSubmenuTrigger} from '@components/stories/albums';
 import showStoriesStealthModePopup from '@components/popups/storiesStealthMode';
 import {toastNew} from '@components/toast';
-import {IconTsx} from '@components/iconTsx';
 import LottieAnimation from '@components/lottieAnimation';
 import Tabs from '@components/tabs';
 import lottieLoader from '@lib/lottie/lottieLoader';
@@ -57,7 +56,6 @@ import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import verifyMenuItem from '@helpers/verifyMenuItem';
 
 const ALL_ALBUMS_ID = -1;
-const ADD_ALBUM_ID = -2;
 
 const TEST_ONE = false;
 const TEST_TWO = false;
@@ -445,12 +443,6 @@ function StoriesAlbums(props: {
 
   const handleChange = (value: string) => {
     const albumId = Number(value);
-    if(albumId === ADD_ALBUM_ID) {
-      openCreateAlbumPopup(props.peerId).then((albumId) => {
-        if(albumId !== undefined) props.onAlbumChange(albumId);
-      });
-      return false;
-    }
     if(props.selection?.isSelecting) props.selection.cancelSelection()
     props.onAlbumChange(albumId === ALL_ALBUMS_ID ? undefined : albumId);
   }
@@ -475,7 +467,7 @@ function StoriesAlbums(props: {
         contextMenuButtons={async(id_) => {
           const id = Number(id_);
           // * a long press is what picks a chip up while they are being rearranged
-          if(id === ALL_ALBUMS_ID || id === ADD_ALBUM_ID || reorder?.active()) return [];
+          if(id === ALL_ALBUMS_ID || reorder?.active()) return [];
 
           const album = stories.peer.albums?.find((a) => a.album_id === id);
           if(!album) return [];
@@ -575,12 +567,6 @@ function StoriesAlbums(props: {
             </ChipTab>
           )}
         </For>
-        <Show when={stories.canEdit}>
-          <ChipTab value={ADD_ALBUM_ID.toString()}>
-            <IconTsx icon="add" />
-            <I18nTsx key="Stories.Albums.AddAlbum" />
-          </ChipTab>
-        </Show>
       </ChipTabs>
     </Show>
   );
@@ -994,50 +980,11 @@ function StoriesSelectionToolbar(props: {
   );
 }
 
-export function profileStoriesButtonMenu(props: {
-  peerId: PeerId,
-  slider: SidebarSlider,
-  verify: () => boolean,
-  isArchive?: boolean,
-  onAlbumCreated?: (albumId: number) => void,
-  canEdit?: () => boolean | Promise<boolean>,
-}): ButtonMenuItemOptionsVerifiable[] {
-  return [{
-    icon: 'archive',
-    text: 'MyStories.ShowArchive',
-    onClick: () => {
-      props.slider.createTab(hotReloadGuard.tabs.AppMyStoriesTab).open({
-        ...hotReloadGuard.tabs.AppMyStoriesTab.getInitArgs(),
-        isArchive: true,
-        chatId: props.peerId.isAnyChat() ? props.peerId.toChatId() : undefined
-      });
-    },
-    verify: () => Promise.resolve(props.canEdit?.() ?? true).then((canEdit) => (
-      props.verify() &&
-      !props.isArchive &&
-      canEdit
-    ))
-  }, {
-    icon: 'folder',
-    text: 'Stories.Albums.CreateAlbum',
-    onClick: async() => {
-      const albumId = await openCreateAlbumPopup(props.peerId);
-      if(albumId !== undefined) props.onAlbumCreated?.(albumId);
-    },
-    verify: () => Promise.resolve(props.canEdit?.() ?? true).then((canEdit) => (
-      props.verify() &&
-      !props.isArchive &&
-      canEdit
-    ))
-  }];
-}
-
 export function StoriesProfileList(props: {
   class?: string,
   peerId: PeerId
   pinned?: boolean
   archive?: boolean
-  initialAlbumId?: number
   scrollable: Scrollable
   listenerSetter: ListenerSetter
   withSelection?: boolean
@@ -1051,7 +998,6 @@ export function StoriesProfileList(props: {
     peerId: props.peerId,
     pinned: props.pinned,
     archive: props.archive,
-    initialAlbumId: props.initialAlbumId,
     manualLoad: true,
     onLoad: props.onLoad
   });

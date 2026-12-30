@@ -5,7 +5,7 @@ import Section from '@components/section';
 import getLinkedCommunityId from '@appManagers/utils/communities/getLinkedCommunityId';
 import numberThousandSplitter from '@helpers/number/numberThousandSplitter';
 import {useChat, usePeer} from '@stores/peers';
-import {BusinessWorkHours, Chat, ChatFull, GeoPoint, GroupCall, HelpTimezonesList, InputGroupCall, Photo, StoryItem, Document, MessageMedia, Timezone, User, UserFull, UserStatus} from '@layer';
+import {BusinessWorkHours, Chat, ChatFull, GeoPoint, HelpTimezonesList, Photo, StoryItem, Document, MessageMedia, Timezone, User, UserFull, UserStatus} from '@layer';
 import getAudioTitles from '@appManagers/utils/docs/getAudioTitles';
 import {useFullPeer} from '@stores/fullPeers';
 import {appSettings} from '@stores/appSettings';
@@ -65,8 +65,6 @@ import Button from '@components/buttonTsx';
 import {openBotPrivacyPolicy} from '@helpers/getBotPrivacyPolicy';
 import showAddBotToChat from '@components/popups/addBotToChat';
 import getAddBotToChatAction from '@appManagers/utils/bots/getAddBotToChatAction';
-import canReportBot from '@appManagers/utils/bots/canReportBot';
-import {showPeerReport} from '@components/popups/reportAd';
 import CommunityPeerDialogList
 from '@components/communities/communityPeerDialogList';
 import getPeerId from '@appManagers/utils/peers/getPeerId';
@@ -80,14 +78,8 @@ import shareContact, {canShareContact} from '@components/shareContact';
 import {ButtonMenuItemOptionsVerifiable} from '@components/buttonMenu';
 import ButtonMenuToggle, {filterButtonMenuItems} from '@components/buttonMenuToggle';
 import getChatMembershipAction from '@appManagers/utils/chats/getChatMembershipAction';
-import hasRights from '@appManagers/utils/chats/hasRights';
 import joinChat from '@components/chat/joinChat';
 import showDeleteDialogPopup from '@components/popups/deleteDialog';
-import IS_GROUP_CALL_SUPPORTED from '@environment/groupCallSupport';
-import {IS_LIVE_STREAM_SUPPORTED} from '@environment/liveStreamSupport';
-import noop from '@helpers/noop';
-import {useCurrentGroupCall} from '@components/groupCall/hooks';
-import {useCurrentRtmpCall} from '@components/rtmp/hooks';
 import addContact from '@components/addContact';
 import showMutePopup from '@components/popups/mute';
 import IS_CALL_SUPPORTED from '@environment/callSupport';
@@ -847,7 +839,7 @@ PeerProfile.QrButton = () => {
 
 PeerProfile.Birthday = () => {
   const context = useContext(PeerProfileContext);
-  const {I18n, i18n, wrapEmojiText, rootScope, showSendGiftPopup, showBirthdayPopup, saveMyBirthday, toastNew} = useHotReloadGuard();
+  const {I18n, i18n, wrapEmojiText, toastNew} = useHotReloadGuard();
   const birthday = createMemo(() => (context.fullPeer as UserFull.userFull)?.birthday);
   const isToday = createMemo(() => {
     const birthday$ = birthday();
@@ -887,30 +879,10 @@ PeerProfile.Birthday = () => {
     toastNew({langPackKey: 'TextCopied'});
   };
 
-  const onClick = createMemo(() => {
-    if(context.peerId === rootScope.myId) {
-      return () => showBirthdayPopup({
-        initialDate: birthday(),
-        fromProfile: true,
-        onSave: saveMyBirthday
-      });
-    }
-
-    if(isToday()) {
-      return () => showSendGiftPopup({
-        peerId: context.peerId,
-        birthday: true
-      });
-    }
-
-    return onCopyClick;
-  });
-
-
   return (
     <Show when={birthday()}>
       <Row
-        clickable={onClick()}
+        clickable={onCopyClick}
         contextMenu={{
           buttons: [{
             icon: 'copy',
@@ -1234,21 +1206,6 @@ PeerProfile.BotAddToChat = () => {
   );
 };
 
-PeerProfile.BotReport = () => {
-  const context = useContext(PeerProfileContext);
-  const {i18n} = useHotReloadGuard();
-  const canReport = createMemo(() => canReportBot(context.peerId, context.peer as User));
-
-  return (
-    <Show when={canReport()}>
-      <Row clickable={() => showPeerReport(context.peerId)}>
-        <Row.Icon icon="flag_filled" />
-        <Row.Title>{i18n('ReportChat')}</Row.Title>
-      </Row>
-    </Show>
-  );
-};
-
 /**
  * The rows every client gives someone who is not a contact, iOS's way: add them, block them. A
  * blocked user's row unblocks, whoever it is; a contact is blocked from the buttons' menu instead.
@@ -1429,7 +1386,7 @@ const PEER_PROFILE_ACTIONS_MAX = 4;
  */
 PeerProfile.Actions = () => {
   const context = useContext(PeerProfileContext);
-  const {rootScope, appImManager, showSendGiftPopup, toastNew} = useHotReloadGuard();
+  const {rootScope, appImManager, toastNew} = useHotReloadGuard();
   const {peerId, threadId} = context;
   const isUser = peerId.isUser();
   const userFull = () => isUser ? context.fullPeer as UserFull.userFull : undefined;
@@ -1472,41 +1429,6 @@ PeerProfile.Actions = () => {
     return IS_CALL_SUPPORTED && !!userFull()?.pFlags[type === 'voice' ? 'phone_calls_available' : 'video_calls_available'];
   };
 
-  // * a stream sent over RTMP is watched in its own viewer, a video chat is joined: the chat's
-  // * call says which it is, as it does for the bars over the chat
-  const isRtmpCall = async(call: InputGroupCall) => {
-    const groupCall = await rootScope.managers.appGroupCallsManager.getGroupCallFull((call as InputGroupCall.inputGroupCall).id);
-    return !!(groupCall as GroupCall.groupCall)?.pFlags?.rtmp_stream;
-  };
-  const [rtmpCallResource] = createResource(() => (context.fullPeer as ChatFull.channelFull)?.call, isRtmpCall);
-  // * the resource keeps its last answer once the call is gone, and no call is no stream
-  const isRtmp = () => !!(context.fullPeer as ChatFull.channelFull)?.call && rtmpCallResource.latest;
-  const currentGroupCall = useCurrentGroupCall();
-  const currentRtmpCall = useCurrentRtmpCall();
-
-  const canVideoChat = () => {
-    const _chat = chat();
-    if(
-      !IS_GROUP_CALL_SUPPORTED ||
-      !_chat ||
-      context.isTopic ||
-      (!_chat.pFlags.call_active && !hasRights(_chat, 'manage_call'))
-    ) {
-      return false;
-    }
-
-    // * not the call I am in: joining it again would leave it and come back
-    if(
-      currentGroupCall()?.chatId === _chat.id ||
-      currentRtmpCall.peerId() === peerId ||
-      currentRtmpCall.call()?.peerId === peerId
-    ) {
-      return false;
-    }
-
-    return !isRtmp() || IS_LIVE_STREAM_SUPPORTED;
-  };
-
   const items: PeerProfileActionItem[] = [{
     icon: () => 'message_filled',
     text: () => isUser ? 'Message' : 'Open',
@@ -1537,18 +1459,6 @@ PeerProfile.Actions = () => {
       else showMutePopup(peerId, threadId);
     }
   }, {
-    icon: () => isRtmp() ? 'livestream' : 'videochat',
-    text: () => isRtmp() || isBroadcast() ? 'PeerInfo.Action.LiveStream' : 'PeerInfo.Action.VoiceChat',
-    shown: canVideoChat,
-    onClick: async() => {
-      // * asked again: the tile can be pressed before the call's kind has come
-      const call = (context.fullPeer as ChatFull.channelFull)?.call;
-      const join = call && await isRtmpCall(call) ?
-        appImManager.joinLiveStream(peerId) :
-        appImManager.joinGroupCall(peerId);
-      join.catch(noop);
-    }
-  }, {
     icon: () => 'comments',
     text: () => 'PeerInfo.Discussion',
     menuText: () => 'ViewDiscussion',
@@ -1570,13 +1480,6 @@ PeerProfile.Actions = () => {
     onClick: () => appImManager.callUser(peerId.toUserId(), 'video'),
     verify: () => canCall('video')
   }, {
-    icon: 'gift',
-    text: 'Chat.Menu.SendGift',
-    onClick: () => showSendGiftPopup({peerId}),
-    verify: async() => isUser ?
-      await rootScope.managers.appUsersManager.isRegularUser(peerId.toUserId()) :
-      isBroadcast() && !context.isTopic
-  }, {
     icon: 'forward',
     text: 'ShareContact',
     onClick: () => shareContact(peerId),
@@ -1587,11 +1490,6 @@ PeerProfile.Actions = () => {
     text: 'BlockUser',
     onClick: () => blockUserWithConfirmation({peerId}),
     verify: () => isContact() && !!userFull() && !userFull().pFlags.blocked
-  }, {
-    icon: 'flag',
-    text: 'ReportChat',
-    onClick: () => showPeerReport(peerId),
-    verify: () => !isUser && !context.isTopic && !(context.peer as Chat.channel).pFlags.creator
   }];
 
   const [hasMenuButtons] = createResource(
@@ -2078,7 +1976,6 @@ PeerProfile.MainSection = () => {
       <PeerProfile.BusinessLocation />
       <PeerProfile.BotAddToChat />
       <PeerProfile.BotPrivacyPolicy />
-      <PeerProfile.BotReport />
       <PeerProfile.ContactActions />
     </Show>
   ));

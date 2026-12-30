@@ -168,4 +168,25 @@ describe('createParticipantContextMenu', () => {
     expect(mocks.getChat).toHaveBeenCalledWith(chatId);
     expect(mocks.hasRights).toHaveBeenCalledTimes(2);
   });
+
+  it.each([
+    ['chat', false],
+    ['channel', true]
+  ])('offers to restrict a member of a %s only where the server can: %s', async(type, offered) => {
+    mocks.getChat.mockResolvedValue({_: type, pFlags: {megagroup: type === 'channel', creator: true}, id: chatId});
+    const target = document.createElement('div');
+    target.classList.add('chatlist-chat');
+    target.dataset.peerId = '' + participantId;
+
+    createParticipantContextMenu({
+      listenTo: document.createElement('div'),
+      slider: {} as any,
+      chatId,
+      participants: new Map([[participantId, {_: 'channelParticipant', user_id: 20, date: 1} as any]])
+    });
+    const buttons = await openContextMenu(target);
+
+    expect(buttons.map((button: any) => button.text).includes('KickFromSupergroup')).toBe(offered);
+    expect(buttons.map((button: any) => button.text)).toContain('KickFromGroup');
+  });
 });

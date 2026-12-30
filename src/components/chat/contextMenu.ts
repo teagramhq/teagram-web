@@ -8,6 +8,7 @@ import showPinMessagePopup from '@components/popups/unpinMessage';
 import {copyTextToClipboard} from '@helpers/clipboard';
 import showSendNowPopup from '@components/popups/sendNow';
 import {toastNew} from '@components/toast';
+import showFeatureUnavailableToast from '@components/featureUnavailableToast';
 import I18n, {i18n, LangPackKey} from '@lib/langPack';
 import findUpClassName from '@helpers/dom/findUpClassName';
 import getSelectionElementFromTarget from '@components/chat/getSelectionElementFromTarget';
@@ -432,6 +433,12 @@ export default class ChatContextMenu {
 
     const reactionElement = (e.target as HTMLElement).closest('reaction-element') as ReactionElement;
     const tagReactionElement = reactionElement?.classList.contains('reaction-tag') ? reactionElement : undefined;
+    // * a tag of an old saved message: the server keeps no tags
+    if(tagReactionElement) {
+      showFeatureUnavailableToast();
+      return;
+    }
+
     if(
       reactionElement &&
       !tagReactionElement &&
@@ -480,11 +487,6 @@ export default class ChatContextMenu {
       this.isUsernameTarget = this.target.tagName === 'A' && this.target.classList.contains('mention');
       this.isTag = !!tagReactionElement;
       this.reactionElement = tagReactionElement as ReactionElement;
-
-      if(this.isTag && !rootScope.premium) {
-        hotReloadGuard.showPremiumPopup({feature: 'saved_tags'});
-        return;
-      }
 
       if(this.isTextSelected) {
         const range = getAppWindow().getSelection().getRangeAt(0);
@@ -721,6 +723,12 @@ export default class ChatContextMenu {
       this.middleware.clean();
       setTimeout(destroy, 300);
     }, reactionElement);
+  }
+
+  /** in Saved Messages a message holds tags until it has ordinary reactions */
+  private isSavedTags() {
+    const reactions = (this.message as Message.message).reactions;
+    return this.message.peerId === rootScope.myId && (!reactions || !!reactions.pFlags.reactions_as_tags);
   }
 
   private highlightPollAnswer() {
@@ -1907,10 +1915,10 @@ export default class ChatContextMenu {
       !isEphemeralMessage(this.message) &&
       // a welcome template's id is no message's id: nothing to react to (desktop's `canReact`)
       !(this.message as Message.message).pFlags.welcome_template &&
+      // * the server does not keep tags
+      !this.isSavedTags() &&
       !this.reactionElement
     ) {
-      const reactions = this.message.reactions;
-      const tags = this.message.peerId === rootScope.myId && (!reactions || reactions.pFlags.reactions_as_tags);
       const reactionsMessage = this.message._ === 'message' ?
         await this.managers.appMessagesManager.getGroupsFirstMessage(this.message) :
         this.message;
@@ -1931,20 +1939,11 @@ export default class ChatContextMenu {
             return;
           }
 
-          if(!rootScope.premium && tags) {
-            hotReloadGuard.showPremiumPopup({feature: 'saved_tags'});
-            return;
-          }
-
           this.chat.sendReaction({message: reactionsMessage, reaction});
         },
-        // what is set, rather than asked to get Premium for, flies to the message
         onPick: (reaction, source) => {
-          if(rootScope.premium || !tags) {
-            holdReactionFlight({reaction, source, message: reactionsMessage, scrollable: this.chat.bubbles.scrollable.container});
-          }
-        },
-        isTags: tags
+          holdReactionFlight({reaction, source, message: reactionsMessage, scrollable: this.chat.bubbles.scrollable.container});
+        }
       });
       await reactionsMenu.init(reactionsMessage);
       // element.prepend(reactionsMenu.widthContainer);

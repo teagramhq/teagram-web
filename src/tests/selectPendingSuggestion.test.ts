@@ -6,27 +6,21 @@ describe('selectPendingSuggestion', () => {
     expect(selectPendingSuggestion({
       frozen: true,
       notifications: true,
-      passkey: true,
-      birthdayContacts: true,
-      birthdaySetup: true
+      passkey: true
     })).toBe('frozen');
   });
 
   it('prioritizes notifications over other available suggestions', () => {
     expect(selectPendingSuggestion({
       notifications: true,
-      passkey: true,
-      birthdayContacts: true,
-      birthdaySetup: true
+      passkey: true
     })).toBe('notifications');
   });
 
   it('shows the next pending suggestion after notifications become unavailable', () => {
     expect(selectPendingSuggestion({
       notifications: false,
-      passkey: false,
-      birthdayContacts: true,
-      birthdaySetup: true
-    })).toBe('birthdayContacts');
+      passkey: true
+    })).toBe('passkey');
   });
 });

@@ -171,9 +171,7 @@ vi.mock('@components/solidJsTabs/superTabProvider', () => ({
 
 vi.mock('@components/solidJsTabs/tabs', () => ({
   AppAddChatToCommunityTab: Symbol('AppAddChatToCommunityTab'),
-  AppAddGroupToCommunityTab: Symbol('AppAddGroupToCommunityTab'),
   AppCommunityChatSettingsTab: Symbol('AppCommunityChatSettingsTab'),
-  AppCreateCommunityTab: Symbol('AppCreateCommunityTab'),
   AppEditChatTab: Symbol('AppEditChatTab'),
   AppEditCommunityTab: Symbol('AppEditCommunityTab'),
   AppNewChannelTab: Symbol('AppNewChannelTab'),
@@ -200,13 +198,10 @@ vi.mock('@stores/communities', () => ({
 
 import AddChatToCommunity
 from '@components/communities/addChatToCommunity';
-import AddGroupToCommunity
-from '@components/communities/addGroupToCommunity';
 import CommunityChatSettings
 from '@components/communities/communityChatSettings';
 import {
   AppCommunityChatSettingsTab,
-  AppCreateCommunityTab,
   AppEditChatTab,
   AppNewChannelTab,
   AppNewGroupTab
@@ -375,62 +370,6 @@ describe('CommunityChatSettings', () => {
       expect(mocks.closeTabsUntilTab).toHaveBeenCalledWith(editChatTab);
     });
     expect(mocks.tab.close).not.toHaveBeenCalled();
-  });
-});
-
-describe('AddGroupToCommunity', () => {
-  let dispose: VoidFunction;
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mocks.getJoinedCommunities.mockResolvedValue([]);
-    mocks.getChatFull.mockResolvedValue(undefined);
-    mocks.communities = [{
-      _: 'community',
-      id: communityPeerId,
-      pFlags: {},
-      title: 'Existing Community'
-    }];
-    mocks.peers = {
-      [groupPeerId]: {
-        _: 'channel',
-        id: groupChatId,
-        pFlags: {}
-      }
-    };
-    mocks.tab = createTab({peerId: groupPeerId});
-  });
-
-  afterEach(() => {
-    dispose?.();
-    dispose = undefined;
-    document.body.replaceChildren();
-  });
-
-  it('routes Create Community and an existing Community correctly', () => {
-    const container = document.createElement('div');
-    document.body.append(container);
-    dispose = render(() => <AddGroupToCommunity />, container);
-
-    findButton(container, 'Community.Create').click();
-    expect(mocks.openTab).toHaveBeenCalledWith(
-      AppCreateCommunityTab,
-      {peerId: groupPeerId}
-    );
-
-    container.querySelector<HTMLButtonElement>(
-      `[data-testid="community-${communityPeerId}"]`
-    ).click();
-    expect(mocks.openTab).toHaveBeenCalledWith(
-      AppCommunityChatSettingsTab,
-      {
-        communityId: communityChatId,
-        peerId: groupPeerId,
-        mode: 'add',
-        initialVisibility: 'visible',
-        returnToEditChat: true
-      }
-    );
   });
 });
 

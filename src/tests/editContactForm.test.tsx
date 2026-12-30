@@ -25,7 +25,6 @@ vi.mock('@lib/rootScope', () => ({default: {myId: 1, addEventListener: vi.fn(), 
 vi.mock('@lib/apiManagerProxy', () => ({default: {}, apiManagerProxy: {}}));
 vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
 vi.mock('@components/popups/deleteContacts', () => ({default: vi.fn()}));
-vi.mock('@components/popups/birthday', () => ({default: vi.fn(), suggestUserBirthday: vi.fn()}));
 vi.mock('@components/confirmationPopup', () => ({default: vi.fn()}));
 vi.mock('@components/avatarEdit', () => ({default: class {}, pickAvatarAndUpload: vi.fn()}));
 vi.mock('@components/avatarNew', () => ({avatarNew: () => ({node: document.createElement('div')})}));
@@ -174,6 +173,16 @@ describe('the contact form', () => {
     // the notification switch is the only checkbox
     expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(1);
     expect(container.querySelector('.btn-primary.danger')).not.toBeNull();
+  });
+
+  it('offers an existing contact no photo to set or suggest, and no birthday to suggest', async() => {
+    const {container} = await openForm({isContact: true});
+
+    for(const key of ['SetPhotoFor', 'SuggestPhotoFor', 'SuggestBirthdayRow']) {
+      expect(container.innerHTML).not.toContain(key);
+    }
+    expect([...container.querySelectorAll('.btn-primary')].map((button) => button.classList.contains('danger')))
+    .toEqual([true]);
   });
 
   it('stays open with a working button when the contact cannot be added', async() => {

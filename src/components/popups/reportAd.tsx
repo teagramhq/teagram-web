@@ -1,5 +1,4 @@
 import PopupElement, {createPopup, PopupContext} from '@components/popups/indexTsx';
-import {ChatType} from '@components/chat/chatType';
 import {ChannelsSponsoredMessageReportResult, MessageReportOption, ReportResult, SponsoredMessageReportOption} from '@layer';
 import {Accessor, createSignal, For, Setter, createResource, createEffect, onCleanup, createMemo, untrack, useContext} from 'solid-js';
 import Section from '@components/section';
@@ -17,7 +16,6 @@ import createMiddleware from '@helpers/solid/createMiddleware';
 import Button from '@components/buttonTsx';
 import classNames from '@helpers/string/classNames';
 import Row from '@components/rowTsx';
-import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
 const STICKER_EMOJI = '👮‍♀️';
@@ -46,11 +44,9 @@ type RenderedSection = {
 };
 
 export default function showReportAdPopup(
-  type: 'ad' | 'message' | 'story' | 'peer',
+  type: 'ad' | 'message' | 'story',
   report: ReportFn,
-  onAdHide?: () => void,
-  onError?: (err: ApiError, option?: Uint8Array, text?: string) => boolean | void,
-  initial?: {option: Uint8Array, text?: string}
+  onAdHide?: () => void
 ) {
   const managers = bindManagersToSession(rootScope.managers);
   preloadAnimatedEmojiSticker(STICKER_EMOJI);
@@ -60,15 +56,9 @@ export default function showReportAdPopup(
     toastNew({langPackKey: type === 'ad' ? (hasReported ? 'Ads.Reported' : 'AdHidden') : 'Reported2'});
   };
 
-  // * returns whether the popup should hide, and toasts otherwise
-  const handleError = (err: ApiError, option?: Uint8Array, text?: string) => {
+  const handleError = (err: ApiError) => {
     console.error('report error', err);
-    if(onError?.(err, option, text)) {
-      return true;
-    }
-
     toastNew({langPackKey: 'Error.AnError'});
-    return false;
   };
 
   function Inner(props: {reportResult: ReportAdResult}) {
@@ -81,10 +71,7 @@ export default function showReportAdPopup(
     function renderSection(result: ChooseOrComment, prevText?: string): RenderedSection {
       const [option, setOption] = createSignal<SponsoredMessageReportOption | MessageReportOption>(undefined, {equals: false});
       const [data] = createResource(() => option()?.option, (option) => report(option).catch((err: ApiError) => {
-        if(handleError(err, option)) {
-          context.hide();
-        }
-
+        handleError(err);
         setOption(); // reset for another click
         return undefined as ReportAdResult;
       }));
@@ -238,11 +225,7 @@ export default function showReportAdPopup(
                 await report(result.option, inputField.value);
                 onReport(true);
               } catch(err) {
-                if(handleError(err as ApiError, result.option, inputField.value)) {
-                  context.hide();
-                  return;
-                }
-
+                handleError(err as ApiError);
                 setDisabled(false);
                 inputField.input.contentEditable = 'true';
               }
@@ -343,8 +326,7 @@ export default function showReportAdPopup(
     );
   }
 
-  report(initial?.option ?? new Uint8Array, initial?.text).then((reportResult) => {
-    // * a seeded first request can complete the report right away
+  report(new Uint8Array).then((reportResult) => {
     const terminal = getTerminalState(reportResult);
     if(terminal) {
       finishReport(terminal.hasReported);
@@ -362,9 +344,7 @@ export default function showReportAdPopup(
         <Inner reportResult={reportResult} />
       </PopupElement>
     ));
-  }, (err: ApiError) => {
-    handleError(err, initial?.option ?? new Uint8Array, initial?.text);
-  });
+  }, handleError);
 }
 
 export function showAdReport(
@@ -384,58 +364,6 @@ export function showMessageReport(peerId: PeerId, mids: number[], onFinish?: () 
     (option, text) => rootScope.managers.appMessagesManager.reportMessages(peerId, mids, option, text),
     onFinish
   );
-}
-
-export function showPeerReport(peerId: PeerId) {
-  let selecting = false;
-  showReportAdPopup(
-    'peer',
-    (option, text) => rootScope.managers.appMessagesManager.reportMessages(peerId, [], option, text),
-    undefined,
-    (err, option, text) => {
-      if(err?.type !== 'MESSAGE_ID_REQUIRED') {
-        return false;
-      }
-
-      // * the server wants specific messages for this report option,
-      // * ask the user to select them like tdesktop does
-      if(!selecting) {
-        selecting = true;
-        selectMessagesToReport(peerId, option, text);
-      }
-
-      return true;
-    }
-  );
-}
-
-// * continuation of a peer report after MESSAGE_ID_REQUIRED: re-sends the report
-// * with the selected messages and the previously chosen option, the server
-// * resumes the flow from there (comment step, next options or reported)
-export function showSelectedMessagesReport(
-  peerId: PeerId,
-  mids: number[],
-  option: Uint8Array,
-  text: string | undefined,
-  onFinish?: () => void
-) {
-  showReportAdPopup(
-    'peer',
-    (option, text) => rootScope.managers.appMessagesManager.reportMessages(peerId, mids, option, text),
-    onFinish,
-    undefined,
-    {option, text}
-  );
-}
-
-async function selectMessagesToReport(peerId: PeerId, option: Uint8Array, text?: string) {
-  const chat = hotReloadGuard.appImManager.chat;
-  if(chat?.peerId !== peerId || chat.type !== ChatType.Chat) {
-    return;
-  }
-
-  chat.selection.enterReportSelection({option, text});
-  toastNew({langPackKey: 'Report2SelectMessages'});
 }
 
 export function showStoryReport(peerId: PeerId, ids: number[], onFinish?: () => void) {

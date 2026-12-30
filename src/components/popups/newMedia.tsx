@@ -35,7 +35,7 @@ import createVideo from '@helpers/dom/createVideo';
 import prepareAlbum from '@components/prepareAlbum';
 import {makeMediaSize} from '@helpers/mediaSize';
 import onMediaLoad from '@helpers/onMediaLoad';
-import {SEND_WHEN_ONLINE_TIMESTAMP, STARS_CURRENCY} from '@appManagers/constants';
+import {STARS_CURRENCY} from '@appManagers/constants';
 import wrapDocument from '@components/wrappers/document';
 import wrapVideo from '@components/wrappers/video';
 import wrapMediaSpoiler, {
@@ -568,20 +568,9 @@ export default function showNewMediaPopup(
           chat.input.sendSilent = true;
           send();
         },
-        onScheduleClick: () => {
-          chat.input.scheduleSending(() => {
-            send();
-          });
-        },
-        onSendWhenOnlineClick: () => {
-          chat.input.setScheduleTimestamp(SEND_WHEN_ONLINE_TIMESTAMP, () => {
-            send();
-          });
-        },
         openSide: 'top-left',
         onContextElement: btnConfirm,
         middleware: context.middlewareHelper.get(),
-        canSendWhenOnline: chat.input.canSendWhenOnline,
         onOpen: () => !ephemeralComposer,
         withEffects: () => chat.peerId.isUser() && chat.peerId !== rootScope.myId,
         effectsWithinMenu: () => true,
@@ -589,7 +578,7 @@ export default function showNewMediaPopup(
         onEffect: setEffectAccessor
       });
 
-      sendMenu?.setPeerParams({peerId: chat.peerId, isPaid: !!chat.starsAmount});
+      sendMenu?.setPeerParams({peerId: chat.peerId});
     }
 
     currentPopup = handle;

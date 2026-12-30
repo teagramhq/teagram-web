@@ -12,8 +12,6 @@ from '@appManagers/utils/peers/getPeerEditableUsername';
 import AvatarEdit, {AvatarEditPayload} from '@components/avatarEdit';
 import {AvatarNewTsx} from '@components/avatarNew';
 import Button from '@components/buttonTsx';
-import EditBotCommunitySection
-from '@components/communities/editBotCommunitySection';
 import {InputFieldTsx} from '@components/inputFieldTsx';
 import Section from '@components/section';
 import TransactionHistorySection from '@components/stars/transactionHistory';
@@ -37,13 +35,10 @@ async function loadEditBotData(
   peerId: PeerId
 ) {
   const botId = peerId.toUserId();
-  const [bioMaxLength, user, botInfo, joinedCommunities] = await Promise.all([
+  const [bioMaxLength, user, botInfo] = await Promise.all([
     tab.managers.apiManager.getLimit('bio'),
     tab.managers.appUsersManager.getUser(botId),
-    tab.managers.appProfileManager.getBotInfo(botId),
-    tab.managers.appCommunitiesManager
-    .getJoinedCommunities()
-    .catch((): [] => [])
+    tab.managers.appProfileManager.getBotInfo(botId)
   ]);
 
   return {
@@ -51,8 +46,7 @@ async function loadEditBotData(
     peerId,
     bioMaxLength,
     user: user as User.user,
-    botInfo,
-    joinedCommunities
+    botInfo
   };
 }
 
@@ -228,12 +222,6 @@ function EditBotForm(props: {data: EditBotData}) {
         props.data.user.pFlags.bot_can_edit
       }>
         <TransactionHistorySection peerId={props.data.peerId} stars ton />
-        <EditBotCommunitySection
-          tab={tab}
-          peerId={props.data.peerId}
-          initialUser={props.data.user}
-          initialCommunities={props.data.joinedCommunities}
-        />
       </Show>
 
       <Section

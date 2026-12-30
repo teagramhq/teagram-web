@@ -245,20 +245,6 @@ describe('RowTsx migration boundary', () => {
     expect(sellStarGift).toMatch(/<CheckboxFieldTsx checked=\{ton\(\)\} disabled=\{loading\(\)\}/);
   });
 
-  it('keeps subscriber-row behavior independent of the clicked label part', () => {
-    const source = readFileSync(resolve(
-      process.cwd(),
-      'src/components/popups/boostsViaGifts.tsx'
-    ), 'utf8');
-    const handler = source.slice(
-      source.indexOf('const onSubscriberTypeClick'),
-      source.indexOf('const allSubscribersCheckboxField')
-    );
-
-    expect(handler).toContain('const wasSelected = onlyNewSubscribers() === onlyNew;');
-    expect(handler).not.toContain('checkbox.checked');
-  });
-
   it('keeps chat-reaction JSX declarative and registers toggles before titles', () => {
     const source = readFileSync(resolve(
       process.cwd(),
@@ -360,17 +346,6 @@ describe('RowTsx migration boundary', () => {
     expect(countrySource).toContain('element.dataset.peerId = String(iso2);');
     expect(countrySource).toContain('popup.selector.getRowsMiddleware()');
     expect(countrySource).not.toContain('), popup.middleware);');
-  });
-
-  it('keeps the discussion chat list inside the Solid-owned section tree', () => {
-    const source = readFileSync(resolve(
-      process.cwd(),
-      'src/components/sidebarRight/tabs/chatDiscussion.tsx'
-    ), 'utf8');
-
-    expect(source).toContain('setChatlistElement(chatlist);');
-    expect(source).toContain('<Show keyed when={chatlistElement()}>{(element) => element}</Show>');
-    expect(source).not.toContain('sectionContent.append(chatlist)');
   });
 
   it('disposes forum-topic rows with the list they are shown in', () => {

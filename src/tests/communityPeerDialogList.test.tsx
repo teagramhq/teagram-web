@@ -10,7 +10,6 @@ const mocks = vi.hoisted(() => ({
   createChatList: vi.fn(),
   createContextMenu: vi.fn(),
   communities: {} as Record<ChatId, any>,
-  communityFulls: {} as Record<ChatId, any>,
   dialogs: new Map<PeerId, any>(),
   contextMenuDestroys: [] as ReturnType<typeof vi.fn>[],
   setListClickListener: vi.fn()
@@ -39,8 +38,7 @@ vi.mock('@lib/langPack', () => ({
 
 vi.mock('@stores/communities', () => ({
   useCommunity: (getCommunityId: () => ChatId) => () =>
-    mocks.communities[getCommunityId()],
-  useCommunityFulls: () => mocks.communityFulls
+    mocks.communities[getCommunityId()]
 }));
 
 vi.mock('@stores/peers', () => ({
@@ -72,7 +70,7 @@ vi.mock('@components/communities/communityAvatar', () => ({
   )
 }));
 
-import CommunityPeerDialogList, {CommunityDialogList}
+import CommunityPeerDialogList
 from '@components/communities/communityPeerDialogList';
 import * as mocked1 from '@lib/appDialogsManager';
 import {registerHotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
@@ -161,9 +159,6 @@ beforeEach(() => {
   resizeObserverInstances.length = 0;
   for(const key in mocks.communities) {
     delete mocks.communities[key as unknown as ChatId];
-  }
-  for(const key in mocks.communityFulls) {
-    delete mocks.communityFulls[key as unknown as ChatId];
   }
   mocks.dialogs.clear();
   mocks.contextMenuDestroys.length = 0;
@@ -517,45 +512,5 @@ describe('CommunityPeerDialogList', () => {
     // the kind follows the item, and a dropped key leaves nothing stale behind
     setItems([{peerId, subtitle: 'Chat', kind: 'hidden'}]);
     expect(row.dataset.communityChatKind).toBe('hidden');
-  });
-
-  it('renders Community chat counts with a title fallback', () => {
-    const first = {
-      _: 'community',
-      id: 11 as ChatId,
-      pFlags: {},
-      title: 'First'
-    } as const;
-    const second = {
-      _: 'community',
-      id: 12 as ChatId,
-      pFlags: {},
-      title: 'Second'
-    } as const;
-    mocks.communityFulls[first.id] = {
-      linked_peers: [{}, {}]
-    };
-    const container = document.createElement('div');
-    document.body.append(container);
-
-    dispose = render(() => (
-      <CommunityDialogList
-        communities={[first, second] as any}
-        middleware={{} as any}
-      />
-    ), container);
-
-    expect(
-      mocks.dialogs.get(first.id.toPeerId(true)).dom.lastMessageSpan.textContent
-    ).toBe('Community.ChatsCount:2');
-    expect(
-      mocks.dialogs.get(second.id.toPeerId(true)).dom.lastMessageSpan.textContent
-    ).toBe('Community.Title');
-    const firstDialog = mocks.dialogs.get(first.id.toPeerId(true));
-    expect(firstDialog.dom.listEl.querySelector(
-      '[data-testid="community-avatar"]'
-    )).not.toBeNull();
-    expect(firstDialog.applyMediaElement).not.toHaveBeenCalled();
-    expect(firstDialog.media.parentElement).toBe(firstDialog.dom.listEl);
   });
 });

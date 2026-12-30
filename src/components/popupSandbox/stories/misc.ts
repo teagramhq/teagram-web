@@ -11,13 +11,9 @@ import {defineStories, PopupStory} from '../registry';
 
 import {
   EMBEDDED_PAGE_URL,
-  channelChat,
   checkedGiftCode,
-  myBoosts,
   passwordState,
-  premiumGiftOptions,
   selfUser,
-  starsGiveawayOptions,
   stickerDocument,
   storyItem,
   userFullWithRating
@@ -463,34 +459,6 @@ defineStories('Boosts & invites', [
     open: async(ctx) => {
       const {default: showGiftLinkPopup} = await import('@components/popups/giftLink');
       showGiftLinkPopup('sandbox-gift-code');
-    }
-  },
-  {
-    id: 'reassignBoost',
-    fixtureOnly: true,
-    title: 'Reassign a boost',
-    open: async(ctx) => {
-      const [{default: showReassignBoostPopup}, {mockAppConfig}] = await Promise.all([
-        import('@components/popups/reassignBoost'),
-        import('../mockManagers')
-      ]);
-
-      showReassignBoostPopup(ctx.peer('channel'), myBoosts, mockAppConfig);
-    }
-  },
-  {
-    id: 'boostsViaGifts',
-    title: 'Boost via a giveaway',
-    managers: {
-      appPaymentsManager: {
-        getPremiumGiftCodeOptions: () => premiumGiftOptions,
-        getStarsGiveawayOptions: () => starsGiveawayOptions
-      },
-      appProfileManager: {getChannelFull: () => ({_: 'channelFull', pFlags: {}, id: channelChat.id})}
-    },
-    open: async(ctx) => {
-      const {default: showBoostsViaGiftsPopup} = await import('@components/popups/boostsViaGifts');
-      showBoostsViaGiftsPopup(ctx.peer('channel'));
     }
   },
   {

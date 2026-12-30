@@ -9,11 +9,13 @@ import getServerMessageId from '@appManagers/utils/messageId/getServerMessageId'
 import {Middleware} from '@helpers/middleware';
 import {_i18n, i18n, LangPackKey} from '@lib/langPack';
 import {getConferenceCallLangKey, getConferenceCallState} from '@lib/calls/helpers/conferenceCallAction';
-import {CallLogAction} from '@lib/calls/helpers/callLog';
 import {CallType} from '@lib/calls/types';
 import {MessageAction} from '@layer';
 
-export type CallBubbleAction = CallLogAction;
+/** Service action of a call message — 1-on-1 and conference alike. */
+export type CallBubbleAction =
+  | MessageAction.messageActionPhoneCall
+  | MessageAction.messageActionConferenceCall;
 
 /** iOS' `peopleAvatarSize` (ChatMessageCallBubbleContentNode.swift:102). */
 const PARTICIPANT_AVATAR_SIZE = 16;

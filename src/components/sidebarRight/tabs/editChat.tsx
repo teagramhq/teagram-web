@@ -4,7 +4,6 @@ import {
   createMemo,
   createResource,
   createSignal,
-  on,
   onCleanup,
   Show
 } from 'solid-js';
@@ -20,7 +19,6 @@ import CheckboxFieldTsx from '@components/checkboxFieldTsx';
 import {InputFieldTsx} from '@components/inputFieldTsx';
 import Badge from '@components/badge';
 import {IconTsx} from '@components/iconTsx';
-import openBoosts from '@components/openBoosts';
 import {handleChannelsTooMuch} from '@components/popups/channelsTooMuch';
 import Row from '@components/rowTsx';
 import Section from '@components/section';
@@ -28,17 +26,12 @@ import TransactionHistorySection from '@components/stars/transactionHistory';
 import {usePromiseCollector} from '@components/solidJsTabs/promiseCollector';
 import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import cancelEvent from '@helpers/dom/cancelEvent';
-import wrapMessageForReply from '@components/wrappers/messageForReply';
-import anchorCallback from '@helpers/dom/anchorCallback';
-import numberThousandSplitter, {
-  numberThousandSplitterForStars
-} from '@helpers/number/numberThousandSplitter';
+import numberThousandSplitter from '@helpers/number/numberThousandSplitter';
 import {subscribeOn} from '@helpers/solid/subscribeOn';
 import {Chat, ChatFull, ChatParticipants} from '@layer';
 import type {LangPackKey} from '@lib/langPack';
 import rootScope from '@lib/rootScope';
 import {useHotReloadGuard} from '@lib/solidjs/hotReloadGuard';
-import {appSettings} from '@stores/appSettings';
 import type {AppEditChatTab} from '@components/solidJsTabs/tabs';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import {useAppConfig} from '@stores/appState';
@@ -66,12 +59,11 @@ async function loadEditChatData(
   tab: InstanceType<typeof AppEditChatTab>,
   chatId: ChatId
 ) {
-  const [chatFull, chat, appConfig, availableReactions, joinedCommunities] = await Promise.all([
+  const [chatFull, chat, appConfig, availableReactions] = await Promise.all([
     tab.managers.appProfileManager.getChatFull(chatId, true),
     tab.managers.appChatsManager.getChat(chatId) as Promise<EditChat>,
     tab.managers.apiManager.getAppConfig(),
-    tab.managers.appReactionsManager.getAvailableReactions(),
-    tab.managers.appCommunitiesManager.getJoinedCommunities()
+    tab.managers.appReactionsManager.getAvailableReactions()
   ]);
   const removedUsersCount = chat._ === 'channel' ?
     await loadRemovedUsersCount(
@@ -86,7 +78,6 @@ async function loadEditChatData(
     chat,
     appConfig,
     availableReactions,
-    joinedCommunities,
     removedUsersCount
   };
 }
@@ -153,15 +144,7 @@ function EditChatForm(props: {
   const appConfig = () => useAppConfig() ?? props.data.appConfig;
   const {
     AvatarNewTsx,
-    ChatType,
-    CommunityLinkSection,
     I18n,
-    PeerTitleTsx,
-    apiManagerProxy,
-    appDialogsManager,
-    appImManager,
-    confirmationPopup,
-    hideToast,
     i18n,
     join,
     toastNew,
@@ -181,7 +164,6 @@ function EditChatForm(props: {
   const [saving, setSaving] = createSignal(false);
   const [hasAvatarPreview, setHasAvatarPreview] = createSignal(false);
   const [topicsBusy, setTopicsBusy] = createSignal(false);
-  const [autotranslationBusy, setAutotranslationBusy] = createSignal(false);
   const [signaturesBusy, setSignaturesBusy] = createSignal(false);
   const [historyBusy, setHistoryBusy] = createSignal(false);
   const [deleting, setDeleting] = createSignal(false);
@@ -198,16 +180,16 @@ function EditChatForm(props: {
   const isBroadcastGroup = () => !!channel()?.pFlags.gigagroup;
   const isForum = () => !!channel()?.pFlags.forum;
   const isAdmin = () => hasRights(chat(), 'just_admin');
-  const canChangeType = () => hasRights(chat(), 'change_type');
+  // * the server has no links or usernames for basic groups, and cannot turn one into a supergroup
+  const canChangeType = () => isChannel() && hasRights(chat(), 'change_type');
   const canChangePermissions = () => hasRights(chat(), 'change_permissions');
   const canToggleForum = () => hasRights(chat(), 'toggle_forum');
   const canChangeInfo = () => hasRights(chat(), 'change_info');
   const canDeleteChat = () => hasRights(chat(), 'delete_chat');
   const canPostMessages = () => hasRights(chat(), 'post_messages');
-  const canManageInviteLinks = () => hasRights(chat(), 'invite_links');
+  const canManageInviteLinks = () => isChannel() && hasRights(chat(), 'invite_links');
   const canInviteUsers = () => hasRights(chat(), 'invite_users');
   const linkedChatId = () => channelFull()?.linked_chat_id;
-  const linkedCommunityId = () => channel()?.linked_community_id?.toChatId();
   const availableReactionsLength = props.data.availableReactions.filter((reaction) => {
     return !reaction.pFlags.inactive;
   }).length;
@@ -241,9 +223,6 @@ function EditChatForm(props: {
       ((channel()?.participants_count || 0) >= props.data.appConfig.forum_upgrade_participants_min || isForum()) &&
       !isBroadcast();
   });
-  const showDiscussion = createMemo(() => {
-    return isAdmin() && (isBroadcast() || !!linkedChatId());
-  });
   const isMegagroup = () => !!channel()?.pFlags.megagroup;
   // the server decides when a group is big enough to own a sticker set
   const showGroupStickers = createMemo(() => {
@@ -266,36 +245,13 @@ function EditChatForm(props: {
       (canInviteUsers() && isAdmin()) ||
       (canChangeInfo() && isAdmin()) ||
       (canChangePermissions() && !isBroadcast() && !isBroadcastGroup()) ||
-      showDiscussion() ||
-      (isAdmin() && isChannel()) ||
       showTopics();
   });
   const mainCaption = createMemo<LangPackKey>(() => {
     if(showTopics()) {
       return 'ForumToggleDescription';
     }
-
-    if(isAdmin()) {
-      return 'DiscussionInfo';
-    }
   });
-  const canManageCommunity = createMemo(() => {
-    const value = channel();
-    if(
-      !value ||
-      !value.pFlags.creator ||
-      value.pFlags.monoforum ||
-      (!value.pFlags.broadcast && !value.pFlags.megagroup)
-    ) {
-      return false;
-    }
-
-    const communityId = linkedCommunityId();
-    return !communityId || props.data.joinedCommunities.some((community) => {
-      return community.id.toChatId() === communityId;
-    });
-  });
-
   const reactionsSubtitle = createMemo(() => {
     const reactions = chatFull().available_reactions ?? {_: 'chatReactionsNone'} as const;
     if(reactions._ === 'chatReactionsSome') {
@@ -306,18 +262,6 @@ function EditChatForm(props: {
     }
 
     return i18n(reactions._ === 'chatReactionsAll' ? 'ReactionsAll' : 'Checkbox.Disabled');
-  });
-  const directMessagesSubtitle = createMemo(() => {
-    const monoforumId = channel()?.linked_monoforum_id;
-    const monoforum = monoforumId ? apiManagerProxy.getChat(monoforumId) : undefined;
-    if(monoforum?._ !== 'channel') {
-      return i18n('ChannelDirectMessages.Settings.Off');
-    }
-
-    const stars = monoforum.send_paid_messages_stars || 0;
-    return stars ?
-      i18n('Stars', [numberThousandSplitterForStars(stars)]) :
-      i18n('ChannelDirectMessages.Settings.Free');
   });
   const groupStickerSetSubtitle = (isEmoji: boolean) => {
     const set = isEmoji ? channelFull()?.emojiset : channelFull()?.stickerset;
@@ -365,7 +309,6 @@ function EditChatForm(props: {
   };
 
   const [topics, setTopics] = createSignal(isForum());
-  const [autotranslation, setAutotranslation] = createSignal(!!channel()?.pFlags.autotranslation);
   const [signMessages, setSignMessages] = createSignal(!!channel()?.pFlags.signatures);
   const [showProfiles, setShowProfiles] = createSignal(
     !!channel()?.pFlags.signatures && !!channel()?.pFlags.signature_profiles
@@ -379,21 +322,12 @@ function EditChatForm(props: {
   });
   createEffect(() => {
     setTopics(isForum());
-    setAutotranslation(!!channel()?.pFlags.autotranslation);
     setSignMessages(!!channel()?.pFlags.signatures);
     setShowProfiles(!!channel()?.pFlags.signatures && !!channel()?.pFlags.signature_profiles);
   });
   createEffect(() => {
     setShowChatHistory(isChannel() && !channelFull()?.pFlags.hidden_prehistory);
   });
-  createEffect(on(linkedCommunityId, (communityId) => {
-    if(communityId) {
-      void Promise.resolve(tab.managers.appProfileManager
-      .getChatFull(communityId))
-      .catch((): undefined => undefined);
-    }
-  }));
-
   subscribeOn(rootScope)('chat_participant', (update) => {
     if(update.channel_id === chatId()) {
       void refreshRemovedUsersCount();
@@ -423,36 +357,6 @@ function EditChatForm(props: {
     if(peerId() === migrateFrom) {
       props.onMigrate(migrateTo.toChatId());
     }
-  });
-
-  // layer 229: the messages each new member is greeted with. A group's, or a channel's one is
-  // in (desktop's condition); the row says what a single one says, how many there are, or that
-  // there are none.
-  const canManageWelcomeMessages = () => hasRights(chat(), 'manage_welcome_messages') &&
-    (!isChannel() || !!channel()?.pFlags.megagroup || (isBroadcast() && !channel()?.pFlags.left));
-  const [welcomePreview, setWelcomePreview] = createSignal<string | DocumentFragment | HTMLElement>();
-  const refreshWelcomePreview = async() => {
-    if(!canManageWelcomeMessages()) return;
-    const peer = peerId();
-    const mids = await tab.managers.appMessagesManager.getWelcomeMessages(peer);
-    let preview: string | DocumentFragment | HTMLElement;
-    if(mids.length > 1) {
-      preview = i18n('messages', [mids.length]);
-    } else if(mids.length) {
-      const message = await tab.managers.appMessagesManager.getWelcomeMessage(peer, mids[0]);
-      preview = message?._ === 'message' ? await wrapMessageForReply({message}) : undefined;
-    }
-    if(alive && peer === peerId()) setWelcomePreview(preview);
-  };
-  void refreshWelcomePreview();
-  subscribeOn(rootScope)('welcome_message_new', (message) => {
-    if(message.peerId === peerId()) void refreshWelcomePreview();
-  });
-  subscribeOn(rootScope)('welcome_messages_delete', ({peerId: updatedPeerId}) => {
-    if(updatedPeerId === peerId()) void refreshWelcomePreview();
-  });
-  subscribeOn(rootScope)('message_edit', ({storageKey}) => {
-    if(storageKey === `${peerId()}_welcome`) void refreshWelcomePreview();
   });
 
   const save = async() => {
@@ -505,47 +409,6 @@ function EditChatForm(props: {
     }
   };
 
-  const showAutotranslationLevelToast = () => {
-    toastNew({
-      langPackKey: 'ChannelAutotranslationLevelMin',
-      langPackArguments: [
-        props.data.appConfig.channel_autotranslation_level_min,
-        anchorCallback(() => {
-          hideToast();
-          openBoosts({
-            peerId: peerId(),
-            slider: tab.slider,
-            reason: {
-              titleLangKey: 'ChannelAutotranslation.BoostTitle',
-              descriptionLangKey: 'ChannelAutotranslation.BoostDescription',
-              descriptionArgs: [props.data.appConfig.channel_autotranslation_level_min]
-            }
-          });
-        })
-      ]
-    });
-  };
-  const canToggleAutotranslation = () => {
-    return (channel()?.level ?? 0) >= props.data.appConfig.channel_autotranslation_level_min;
-  };
-  const toggleAutotranslation = async(value: boolean) => {
-    if(!canToggleAutotranslation()) {
-      setAutotranslation(!value);
-      showAutotranslationLevelToast();
-      return;
-    }
-
-    setAutotranslationBusy(true);
-    try {
-      await tab.managers.appChatsManager.toggleAutotranslation(chatId(), value);
-    } catch(error) {
-      setAutotranslation(!value);
-      console.error('toggleAutotranslation error', error);
-    } finally {
-      setAutotranslationBusy(false);
-    }
-  };
-
   const toggleSignMessages = async(value: boolean) => {
     const profiles = value && showProfiles();
     setSignaturesBusy(true);
@@ -580,40 +443,6 @@ function EditChatForm(props: {
       console.error('togglePreHistoryHidden error:', error);
     } finally {
       setHistoryBusy(false);
-    }
-  };
-
-  const removeFromCommunity = async(communityId: ChatId) => {
-    try {
-      await confirmationPopup({
-        titleLangKey: isBroadcast() ?
-          'Community.RemoveChannel' :
-          'Community.RemoveGroup',
-        descriptionLangKey: 'Community.RemoveConfirm',
-        descriptionLangArgs: [chat().title],
-        button: {
-          langKey: 'Remove',
-          isDanger: true
-        }
-      });
-    } catch{
-      return;
-    }
-
-    try {
-      await tab.managers.appCommunitiesManager.togglePeerLink({
-        communityId,
-        peerId: peerId(),
-        action: 'deleted'
-      });
-      toastNew({
-        langPackKey: isBroadcast() ?
-          'Community.ChannelRemoved' :
-          'Community.Removed'
-      });
-    } catch(error) {
-      console.error('remove group from community error', error);
-      toastNew({langPackKey: 'Error.AnError'});
     }
   };
 
@@ -768,19 +597,6 @@ function EditChatForm(props: {
             </Row>
           </Show>
 
-          <Show when={canChangeInfo() && isBroadcast() && isAdmin()}>
-            <Row clickable={() => {
-              const value = channel();
-              if(value) {
-                tab.slider.createTab(hotReloadGuard.tabs.AppDirectMessagesTab).open({chat: value});
-              }
-            }}>
-              <Row.Icon icon="message_filled" />
-              <Row.Title>{i18n('ChannelDirectMessages.Settings.Title')}</Row.Title>
-              <Row.Subtitle>{directMessagesSubtitle()}</Row.Subtitle>
-            </Row>
-          </Show>
-
           <Show when={canChangePermissions() && !isBroadcast() && !isBroadcastGroup()}>
             <Row clickable={() => {
               tab.slider.createTab(hotReloadGuard.tabs.AppGroupPermissionsTab).open({chatId: chatId()});
@@ -788,55 +604,6 @@ function EditChatForm(props: {
               <Row.Icon icon="key_filled" />
               <Row.Title>{i18n('ChannelPermissions')}</Row.Title>
               <Row.Subtitle>{permissionsSubtitle()}</Row.Subtitle>
-            </Row>
-          </Show>
-
-          <Show when={showDiscussion()}>
-            <Row clickable={() => {
-              tab.slider.createTab(hotReloadGuard.tabs.AppChatDiscussionTab).open({
-                chatId: chatId(),
-                linkedChatId: linkedChatId()
-              });
-            }}>
-              <Row.Icon icon="bubble_filled" />
-              <Row.Title>{i18n(isBroadcast() ? 'PeerInfo.Discussion' : 'LinkedChannel')}</Row.Title>
-              <Row.Subtitle>
-                <Show when={linkedChatId()} fallback={i18n('PeerInfo.Discussion.Add')}>
-                  {(id) => <PeerTitleTsx peerId={id().toPeerId(true)} />}
-                </Show>
-              </Row.Subtitle>
-            </Row>
-          </Show>
-
-          <Show when={canManageWelcomeMessages()}>
-            <Row clickable={() => {
-              appImManager.setInnerPeer({
-                peerId: peerId(),
-                type: ChatType.Welcome
-              });
-            }}>
-              <Row.Icon icon="message_filled" />
-              <Row.Title>{i18n('WelcomeMessages.Title')}</Row.Title>
-              <Row.Subtitle class="text-overflow">{welcomePreview() || i18n('Off')}</Row.Subtitle>
-            </Row>
-          </Show>
-
-          <Show when={isAdmin() && isChannel()}>
-            <Row clickable={() => {
-              if(appSettings.logsDiffView) {
-                tab.slider.createTab(hotReloadGuard.tabs.AppAdminRecentActionsTab).open({
-                  channelId: chatId(),
-                  isBroadcast: isBroadcast()
-                });
-              } else {
-                appImManager.setInnerPeer({
-                  peerId: peerId(),
-                  type: ChatType.Logs
-                });
-              }
-            }}>
-              <Row.Icon icon="recent_actions_filled" />
-              <Row.Title>{i18n('RecentActions')}</Row.Title>
             </Row>
           </Show>
 
@@ -923,26 +690,6 @@ function EditChatForm(props: {
         </Show>
       </Section>
 
-      <Show when={isBroadcast() && canChangeInfo()}>
-        <Section>
-          <Row clickable={!canToggleAutotranslation() ? (event) => {
-            showAutotranslationLevelToast();
-            cancelEvent(event);
-          } : undefined}>
-            <Row.CheckboxFieldToggle>
-              <CheckboxFieldTsx
-                toggle
-                signal={[autotranslation, setAutotranslation]}
-                disabled={autotranslationBusy()}
-                onChange={(value) => void toggleAutotranslation(value)}
-              />
-            </Row.CheckboxFieldToggle>
-            <Row.Icon icon="premium_translate" />
-            <Row.Title>{i18n('ChannelAutotranslation')}</Row.Title>
-          </Row>
-        </Section>
-      </Show>
-
       <Show when={isBroadcast() && canPostMessages()}>
         <Section caption={showProfiles() ? 'ChannelSignProfilesInfo' : 'ChannelSignMessagesInfo'}>
           <Row disabled={signaturesBusy()}>
@@ -986,33 +733,6 @@ function EditChatForm(props: {
             <Row.Title>{i18n('ChatHistory')}</Row.Title>
           </Row>
         </Section>
-      </Show>
-
-      <Show when={canManageCommunity()}>
-        <CommunityLinkSection
-          linkedCommunityId={linkedCommunityId()}
-          communities={props.data.joinedCommunities}
-          middleware={tab.middlewareHelper.get()}
-          caption="Community.Description"
-          addIcon="newgroup_filled"
-          addText={isBroadcast() ?
-            'Community.AddChannel' :
-            'Community.AddGroup'}
-          removeText={isBroadcast() ?
-            'Community.RemoveChannel' :
-            'Community.RemoveGroup'}
-          onAdd={() => {
-            tab.slider.createTab(hotReloadGuard.tabs.AppAddGroupToCommunityTab).open({peerId: peerId()});
-          }}
-          onOpenCommunity={(communityId) => {
-            void appDialogsManager.toggleForumTabByPeerId(
-              communityId.toPeerId(true),
-              true,
-              false
-            );
-          }}
-          onRemove={removeFromCommunity}
-        />
       </Show>
 
       <Show when={canDeleteChat()}>

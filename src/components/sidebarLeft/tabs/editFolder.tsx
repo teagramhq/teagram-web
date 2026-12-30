@@ -15,17 +15,10 @@ import filterAsync from '@helpers/array/filterAsync';
 import {attachClickEvent} from '@helpers/dom/clickEvent';
 import Section, {appendSectionContent} from '@components/section';
 import {unwrapSolidElement} from '@helpers/solid/wrapSolidComponent';
-import {DialogFilter, ExportedChatlistInvite, TextWithEntities} from '@layer';
+import {DialogFilter, TextWithEntities} from '@layer';
 import rootScope from '@lib/rootScope';
 import {useAppSettings} from '@stores/appSettings';
-import RowTsx from '@components/rowTsx';
-import createContextMenu from '@helpers/dom/createContextMenu';
-import findUpClassName from '@helpers/dom/findUpClassName';
-import {copyTextToClipboard} from '@helpers/clipboard';
-import wrapEmojiText from '@lib/richTextProcessor/wrapEmojiText';
 import showLimitPopup from '@components/popups/limit';
-import toggleDisability from '@helpers/dom/toggleDisability';
-import Icon from '@components/icon';
 import EditFolderInput from '@components/sidebarLeft/tabs/editFolderInput';
 import getRichValueWithCaret from '@helpers/dom/getRichValueWithCaret';
 import trimRichText from '@lib/richTextProcessor/trimRichText';
@@ -436,26 +429,18 @@ const EditFolder: Component = () => {
     />
   ), tab.middlewareHelper.get()).element;
 
-  const inviteLinks = generateList('folder-list-links', 'InviteLinks', [{
-    icon: 'add',
-    text: 'SharedFolder.CreateLink',
-    withRipple: true
-  }], {}, 'SharedFolder.Description');
-
   tab.scrollable.append(
     stickerContainer,
     caption,
     inputSection,
     includePeerIds,
     excludePeerIds,
-    tagColorSection,
-    inviteLinks
+    tagColorSection
   );
 
   toggleExcludedPeers();
   const includedFlagsContainer = includePeerIds.querySelector('.folder-categories');
   const excludedFlagsContainer = excludePeerIds.querySelector('.folder-categories');
-  const inviteLinksCreate = inviteLinks.querySelector('.btn') as HTMLElement;
 
   attachClickEvent(includedFlagsContainer.querySelector('.btn') as HTMLElement, () => {
     tab.slider.createTab(hotReloadGuard.tabs.AppIncludedChatsTab).open({filter, type: 'included', onSetFilter: (f) => setFilter(f, false)});
@@ -545,9 +530,6 @@ const EditFolder: Component = () => {
   ] : [];
 
   promiseCollector.collect(Promise.all([
-    tab.managers.apiManager.getLimit('chatlistInvites'),
-    tab.managers.apiManager.getLimit('chatlistInvites', true),
-
     loadAnimationPromise = p.animationData.then(async(cb) => {
       const player = await cb({
         container: stickerContainer,
@@ -563,7 +545,7 @@ const EditFolder: Component = () => {
     }),
 
     ...reloadMissingPromises
-  ]).then(([chatlistInvitesLimit, chatlistInvitesPremiumLimit]) => {
+  ]).then(() => {
     if(type === 'edit') {
       setFilter(originalFilter, true);
       onEditOpen();
@@ -571,192 +553,6 @@ const EditFolder: Component = () => {
       setInitFilter();
       onCreateOpen();
     }
-
-    tab.managers.filtersStorage.getExportedInvites(filter.id).catch((err: ApiError) => {
-      if(err.type === 'FILTER_NOT_SUPPORTED') {
-        return [] as ExportedChatlistInvite[];
-      }
-
-      throw err;
-    }).then((chatlistInvites) => {
-      const CLASS_NAME = 'usernames';
-
-      const content = appendSectionContent(inviteLinks);
-      const map: Map<HTMLElement, ExportedChatlistInvite> = new Map();
-      type InviteRow = {
-        container: HTMLElement,
-        title: HTMLElement,
-        subtitle: HTMLElement,
-        dispose: VoidFunction
-      };
-      const invitesMap: Map<string, InviteRow> = new Map();
-
-      const onLinksLengthChange = () => {
-        inviteLinksCreate.classList.toggle('hide', map.size >= chatlistInvitesPremiumLimit);
-      };
-
-      const onLinkDeletion = (link: ExportedChatlistInvite) => {
-        const row = invitesMap.get(link.url);
-        if(row) {
-          row.dispose();
-          row.container.remove();
-          invitesMap.delete(link.url);
-          map.delete(row.container);
-          onLinksLengthChange();
-        }
-      };
-
-      const updateLink = (row: InviteRow, chatlistInvite: ExportedChatlistInvite) => {
-        const title = chatlistInvite.title && chatlistInvite.title !== filter.title.text ?
-          wrapEmojiText(chatlistInvite.title) :
-          chatlistInvite.url.replace(/(.+?):\/\//, '');
-        const subtitle = i18n('SharedFolder.Includes', [i18n('Chats', [chatlistInvite.peers.length])]);
-        row.title.replaceChildren(title);
-        row.subtitle.replaceChildren(subtitle);
-      };
-
-      const wrapLink = (chatlistInvite: ExportedChatlistInvite) => {
-        let title: HTMLDivElement;
-        let subtitle: HTMLDivElement;
-        const mounted = mountSolidComponent(() => (
-          <RowTsx clickable class={`${CLASS_NAME}-username active`}>
-            <RowTsx.Title ref={title} />
-            <RowTsx.Subtitle ref={subtitle} />
-            <RowTsx.Media size="medium" class={`${CLASS_NAME}-username-icon`}>
-              {Icon('link')}
-            </RowTsx.Media>
-          </RowTsx>
-        ), tab.middlewareHelper.get());
-        const row = {container: mounted.element, title, subtitle, dispose: mounted.dispose};
-
-        updateLink(row, chatlistInvite);
-
-        content.append(row.container);
-        map.set(row.container, chatlistInvite);
-        invitesMap.set(chatlistInvite.url, row);
-        onLinksLengthChange();
-      };
-
-      let target: HTMLElement;
-      createContextMenu({
-        buttons: [{
-          icon: 'copy',
-          text: 'CopyLink',
-          onClick: () => copyTextToClipboard(map.get(target).url)
-        }, {
-          icon: 'delete',
-          className: 'danger',
-          text: 'Delete',
-          onClick: () => {
-            const chatlistInvite = map.get(target);
-            tab.managers.filtersStorage.deleteExportedInvite(
-              filter.id,
-              chatlistInvite.url
-            ).then(() => {
-              onLinkDeletion(chatlistInvite);
-            });
-          }
-        }],
-        listenTo: content,
-        listenerSetter: tab.listenerSetter,
-        findElement: (e) => findUpClassName(e.target, 'row'),
-        onOpen: (e, _target) => target = _target
-      });
-
-      attachClickEvent(inviteLinksCreate, async() => {
-        if(map.size >= chatlistInvitesLimit) {
-          showLimitPopup('chatlistInvites');
-          return;
-        }
-
-        if(!filter.title) {
-          toastNew({langPackKey: 'SharedFolder.Toast.NeedName'});
-          return;
-        }
-
-        const pFlags = (filter as DialogFilter.dialogFilter).pFlags;
-        if(pFlags) {
-          const found = [includePeerIdsButtons, excludePeerIdsButtons].some((buttons) => {
-            return buttons.some((button) => !!pFlags[button.name]);
-          });
-
-          if(found) {
-            toastNew({langPackKey: 'SharedFolder.Toast.NoTypes'});
-            return;
-          }
-        }
-
-        if((filter as DialogFilter.dialogFilter).excludePeerIds?.length) {
-          toastNew({langPackKey: 'SharedFolder.Toast.NoExcluded'});
-          return;
-        }
-
-        const toggle = toggleDisability([inviteLinksCreate], true);
-        try {
-          const result = confirmEditing(false);
-          if(!(result instanceof Promise)) {
-            throw '';
-          }
-
-          const f = await result as DialogFilter.dialogFilter;
-          updateFilter(f);
-          type = 'edit';
-          originalFilter = f;
-          editCheckForChange();
-        } catch(err) {
-          toggle();
-          return;
-        }
-
-        tab.managers.filtersStorage.exportChatlistInvite({
-          ...filter,
-          _: 'dialogFilterChatlist',
-          ...({pFlags: filter._ === 'dialogFilter' ? {has_my_invites: true} : filter.pFlags})
-        }).then((exportedChatlistInvite) => {
-          toggle();
-          openChatlistInvite(exportedChatlistInvite.invite).finally(() => {
-            wrapLink(exportedChatlistInvite.invite);
-          });
-        }, (err: ApiError) => {
-          toggle();
-          if(err.type === 'INVITES_TOO_MUCH' || err.type === 'FILTERS_TOO_MUCH' || err.type === 'CHATLISTS_TOO_MUCH') {
-            showLimitPopup('chatlistInvites');
-            return;
-          } else if(err.type === 'PEERS_LIST_EMPTY' || err.type === 'CHAT_ADMIN_REQUIRED') {
-            openChatlistInvite();
-            return;
-          }
-
-          throw err;
-        });
-      }, {listenerSetter: tab.listenerSetter});
-
-      const openChatlistInvite = (chatlistInvite?: ExportedChatlistInvite) => {
-        const row = invitesMap.get(chatlistInvite?.url);
-        const sharedTab = tab.slider.createTab(hotReloadGuard.tabs.AppSharedFolderTab);
-        sharedTab.eventListener.addEventListener('delete', () => {
-          onLinkDeletion(chatlistInvite);
-        });
-        sharedTab.eventListener.addEventListener('edit', (chatlistInvite) => {
-          map.set(row.container, chatlistInvite);
-          updateLink(row, chatlistInvite);
-        });
-
-        return sharedTab.open({filter: filter as DialogFilter.dialogFilterChatlist, chatlistInvite});
-      };
-
-      attachClickEvent(content, (e) => {
-        const target = findUpClassName(e.target, 'row');
-        const chatlistInvite = map.get(target as HTMLElement);
-        if(!chatlistInvite) {
-          return;
-        }
-
-        openChatlistInvite(chatlistInvite);
-      }, {listenerSetter: tab.listenerSetter});
-
-      chatlistInvites.forEach(wrapLink);
-    });
   }));
 
   return null;

@@ -858,27 +858,6 @@ test.describe('switching accounts while a screen waits for its data', () => {
     await page.evaluate(() => (window as any).switchAccount(2));
     expect(await page.evaluate(() => (window as any).__myIdThen), 'the new account\'s events met the previous account\'s id').toBe(userId);
   });
-
-  test('the birthday suggestions ask the new account for its contacts\' birthdays', async({page}) => {
-    test.setTimeout(5 * 60_000);
-
-    await recordManagerCalls(page, 'appPromoManager.getContactBirthdays');
-    await page.goto('/?account=1');
-    await waitForChatList(page);
-    const accounts = await page.evaluate(() => (window as any).AccountController.getTotalAccounts());
-    test.skip(accounts < 2, 'the preview has one account - start it with TWEB_SECOND_SEED');
-    const asked = await page.waitForFunction(() => {
-      return (window as any).__calls['appPromoManager.getContactBirthdays'].includes(1);
-    }, null, {timeout: 15_000}).then(() => true, () => false);
-    test.skip(!asked, 'the suggestions ask for no birthdays here (purchases blocked)');
-
-    await page.evaluate(() => (window as any).switchAccount(2));
-    await waitForChatList(page);
-    await expect.poll(() => readManagerCalls(page, 'appPromoManager.getContactBirthdays'), {
-      timeout: 10_000,
-      message: 'the previous account\'s birthdays stayed'
-    }).toContain(2);
-  });
 });
 
 /*

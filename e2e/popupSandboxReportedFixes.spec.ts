@@ -1,5 +1,4 @@
 import {expect} from '@playwright/test';
-import type {ContactBirthdaysState, MyPromoData} from '@appManagers/appPromoManager';
 import {test} from './workerContext';
 import {openMediaEditor, openStory, preparePopupSandbox} from './popupSandbox.helpers';
 
@@ -67,45 +66,6 @@ for(const dir of ['ltr', 'rtl'] as const) {
     await expect(page.locator('.reply-subtitle')).toHaveText('Story');
   });
 }
-
-test('returning to the tab on a new day expires yesterday\'s birthday suggestion', async({page}) => {
-  await preparePopupSandbox(page, false);
-  const today = new Date(2026, 9, 25, 12);
-  await page.clock.install({time: today});
-  await page.evaluate(async() => {
-    const {getMockManagers} = await window.e2eImport('/src/components/popupSandbox/environment.ts');
-    const {CONTACT_USER_ID} = await window.e2eImport('/src/components/popupSandbox/fixtures.ts');
-    const firstDay = new Date().toDateString();
-    getMockManagers().override({appPromoManager: {
-      getPromoData: (): MyPromoData => ({pendingSuggestions: [], dismissedSuggestions: []}),
-      getContactBirthdays: (): ContactBirthdaysState => {
-        const today: ContactBirthdaysState['today'] = new Date().toDateString() === firstDay ? [{
-          peerId: CONTACT_USER_ID.toPeerId(),
-          birthday: {_: 'birthday', day: 25, month: 10}
-        }] : [];
-        return {contacts: today, today, yesterday: [], tomorrow: []};
-      }
-    }});
-    const {default: createBirthdaySuggestions} = await window.e2eImport('/src/components/sidebarLeft/birthdaySuggestions.tsx');
-    const {wrapSolidComponent} = await window.e2eImport('/src/helpers/solid/wrapSolidComponent.ts');
-    const {getMiddleware} = await window.e2eImport('/src/helpers/middleware.ts');
-    wrapSolidComponent(() => {
-      (window as any).birthdaySuggestionsTest = createBirthdaySuggestions();
-      return document.createElement('div');
-    }, getMiddleware().get());
-  });
-  await expect.poll(() => page.evaluate(() => (window as any).birthdaySuggestionsTest.contacts.available())).toBe(true);
-
-  await page.clock.setSystemTime(new Date(2026, 9, 26, 12));
-  await page.evaluate(() => {
-    window.dispatchEvent(new Event('focus'));
-    document.dispatchEvent(new Event('visibilitychange'));
-  });
-  await expect.poll(() => page.evaluate(() => (window as any).birthdaySuggestionsTest.contacts.available())).toBe(false);
-  expect(await page.evaluate(() => window.popupSandbox.calls().filter(({manager, method, args}) => (
-    manager === 'appPromoManager' && method === 'getContactBirthdays' && args[0] === true
-  )).length)).toBe(1);
-});
 
 // a display name is whatever its owner typed
 const MARKUP_TITLE = '<img src=x onerror="window.copiedMarkupRan = true">';

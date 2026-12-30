@@ -10,7 +10,6 @@ import createChatPinnedMessage, {ChatPinnedMessageController} from '@components/
 import getPinnedMessagesKey from '@appManagers/utils/messages/getPinnedMessagesKey';
 import ListenerSetter from '@helpers/listenerSetter';
 import showDeleteDialogPopup from '@components/popups/deleteDialog';
-import {showPeerReport} from '@components/popups/reportAd';
 import appNavigationController from '@components/appNavigationController';
 import PeerTitle from '@components/peerTitle';
 import I18n, {LangPackKey, i18n} from '@lib/langPack';
@@ -20,15 +19,12 @@ import cancelEvent from '@helpers/dom/cancelEvent';
 import {attachClickEvent} from '@helpers/dom/clickEvent';
 import {toastNew} from '@components/toast';
 import replaceContent from '@helpers/dom/replaceContent';
-import {ChatFull, Chat as MTChat, GroupCall, Dialog, InputGroupCall, User, UserFull} from '@layer';
-import IS_GROUP_CALL_SUPPORTED from '@environment/groupCallSupport';
+import {ChatFull, Chat as MTChat, Dialog, User, UserFull} from '@layer';
 import IS_CALL_SUPPORTED from '@environment/callSupport';
 import {CallType} from '@lib/calls/types';
 import showMutePopup from '@components/popups/mute';
 import {AppManagers} from '@lib/managers';
-import hasRights from '@appManagers/utils/chats/hasRights';
 import wrapPeerTitle from '@components/wrappers/peerTitle';
-import groupCallsController from '@lib/calls/groupCallsController';
 import apiManagerProxy from '@lib/apiManagerProxy';
 import {makeMediaSize} from '@helpers/mediaSize';
 import {FOLDER_ID_ALL} from '@appManagers/constants';
@@ -42,15 +38,12 @@ import blockUserWithConfirmation, {unblockUser} from '@components/blockUser';
 import shareContact, {canShareContact} from '@components/shareContact';
 import addContact from '@components/addContact';
 import canClearHistory from '@appManagers/utils/chats/canClearHistory';
-import {IS_LIVE_STREAM_SUPPORTED} from '@environment/liveStreamSupport';
 import {avatarNew, findUpAvatar} from '@components/avatarNew';
 import {Middleware, MiddlewareHelper, getMiddleware} from '@helpers/middleware';
 import {setBadgeCount} from '@helpers/setBadgeContent';
 import createBadge from '@helpers/createBadge';
 import AppStatisticsTab from '@components/sidebarRight/tabs/statistics';
 import {ChatType} from './chatType';
-import {showRtmpStartStreamPopup} from '@components/rtmp/adminPopup';
-import showSendGiftPopup from '@components/popups/sendGift';
 import {openRemoveFeePopup} from '@components/chat/removeFee';
 import {createTopbarPlates, TopbarPlates} from '@components/chat/topbarPlates';
 import pause from '@helpers/schedulers/pause';
@@ -67,11 +60,8 @@ import {getCachedFullPeer} from '@stores/fullPeers';
 import Icon from '@components/icon';
 import {getDefaultOptions} from '@components/sidebarLeft/tabs/autoDeleteMessages/options';
 import {createAutoDeleteIcon} from '@components/autoDeleteIcon';
-import showNoForwardsPopup from '@components/popups/noForwards';
 import showAddBotToChat from '@components/popups/addBotToChat';
-import openBoosts from '@components/openBoosts';
 import getAddBotToChatAction from '@appManagers/utils/bots/getAddBotToChatAction';
-import canReportBot from '@appManagers/utils/bots/canReportBot';
 import joinChat from '@components/chat/joinChat';
 import verifyMenuItem from '@helpers/verifyMenuItem';
 
@@ -89,8 +79,6 @@ export default class ChatTopbar {
   private subtitle: HTMLDivElement;
   private chatUtils: HTMLDivElement;
   private btnCall: HTMLButtonElement;
-  private btnGroupCall: HTMLButtonElement;
-  private btnGroupCallMenu: HTMLElement;
   private btnSearch: HTMLButtonElement;
   private btnLogFilters: HTMLButtonElement;
   private btnMore: HTMLElement;
@@ -215,16 +203,12 @@ export default class ChatTopbar {
       // this.pinnedMessage ? this.pinnedMessage.pinnedMessageContainer.divAndCaption.container : null,
       // btnJoin / btnMute / btnDirectMessages moved into the chat-input control plate (see input.ts).
       this.btnCall,
-      this.btnGroupCall,
-      this.btnGroupCallMenu,
       this.btnSearch,
       this.btnLogFilters,
       this.btnMore
     ].filter(Boolean));
 
     this.pushButtonToVerify(this.btnCall, this.verifyCallButton.bind(this, 'voice'));
-    this.pushButtonToVerify(this.btnGroupCall, this.verifyVideoChatButton.bind(this, 'nonadmin'));
-    this.pushButtonToVerify(this.btnGroupCallMenu, this.verifyRtmpButton.bind(this));
 
     // Preview keeps only the basic header — avatar + title + subtitle. The chat-utils
     // pane (search / menu buttons) and the floating-plates wrapper (call / pinned /
@@ -333,98 +317,12 @@ export default class ChatTopbar {
     r();
   };
 
-  private verifyRtmpButton = async() => {
-    if(!this.chat.isBroadcast || this.chat.type !== ChatType.Chat) {
-      return false;
-    }
-
-    const currentGroupCall = groupCallsController.groupCall;
-    const chatId = this.peerId.toChatId();
-    if(currentGroupCall?.chatId === chatId) {
-      return false;
-    }
-
-    const chat = this.chat.peer as MTChat.channel | MTChat.chat;
-    if(!chat) {
-      return false;
-    }
-
-    const isCallActive = !!(chat as MTChat.chat).pFlags?.call_active;
-    if(isCallActive) {
-      return false;
-    }
-
-    return hasRights(chat, 'manage_call');
-  };
-
-  private verifyVideoChatButton = async(type?: 'group' | 'broadcast' | 'nonadmin') => {
-    if(
-      !IS_GROUP_CALL_SUPPORTED ||
-      this.peerId.isUser() ||
-      this.chat.type !== ChatType.Chat ||
-      this.chat.threadId
-    ) return false;
-
-    const currentGroupCall = groupCallsController.groupCall;
-    const chatId = this.peerId.toChatId();
-    if(currentGroupCall?.chatId === chatId) {
-      return false;
-    }
-
-    if(type) {
-      if(((type === 'group' && !this.chat.isAnyGroup)) ||
-        ((type === 'broadcast' && !this.chat.isBroadcast))) {
-        return false;
-      }
-    }
-
-    const chat = this.chat.peer as MTChat.channel | MTChat.chat;
-    const isCallActive = !!(chat as MTChat.chat).pFlags?.call_active;
-    const canManageCall = hasRights(chat, 'manage_call');
-    if(type === 'nonadmin' && canManageCall && this.chat.isBroadcast) {
-      return false; // * hide live stream top button
-    }
-    const needActiveCall = !canManageCall;
-    if(!isCallActive) {
-      return !needActiveCall;
-    }
-
-    const fullChat = await this.managers.appProfileManager.getChatFull(chatId);
-    if(!('call' in fullChat) || !fullChat.call) {
-      return false;
-    }
-    const inputGroupCall = fullChat.call as InputGroupCall.inputGroupCall;
-    const groupCall = await this.managers.appGroupCallsManager.getGroupCallFull(
-      inputGroupCall.id
-    );
-    if(groupCall?._ !== 'groupCall') return false;
-
-    return !groupCall.pFlags.rtmp_stream;
-  };
-
   private verifyCallButton = async(type?: CallType) => {
     if(!IS_CALL_SUPPORTED || !this.peerId.isUser() || this.chat.type !== ChatType.Chat) return false;
     const userId = this.peerId.toUserId();
     const userFull = await this.managers.appProfileManager.getCachedFullUser(userId);
 
     return !!userFull && !!(type === 'voice' ? userFull.pFlags.phone_calls_available : userFull.pFlags.video_calls_available);
-  };
-
-  private verifyIfCanReportChat = () => {
-    if(
-      this.chat.type !== ChatType.Chat ||
-      this.chat.threadId ||
-      this.chat.isMonoforum
-    ) {
-      return false;
-    }
-
-    const peer = this.chat.peer;
-    if(peer?._ === 'user') {
-      return canReportBot(this.peerId, peer);
-    }
-
-    return !!peer && (peer._ === 'chat' || peer._ === 'channel') && !peer.pFlags.creator;
   };
 
   private verifyIfCanClearHistory = async() => {
@@ -465,8 +363,6 @@ export default class ChatTopbar {
       createSubmenu: this.createAutoDeleteSubmenu.bind(this),
       direction: 'left-start'
     });
-
-    const onBoostClick = () => openBoosts({peerId: this.peerId, slider: this.appSidebarRight});
 
     const getBotAddToChatAction = () => this.peerId.isUser() && getAddBotToChatAction(
       this.chat.peer as User.user,
@@ -531,16 +427,6 @@ export default class ChatTopbar {
       text: 'VideoCall',
       onClick: this.onCallClick.bind(this, 'video'),
       verify: this.verifyCallButton.bind(this, 'video')
-    }, {
-      icon: 'videochat',
-      text: 'PeerInfo.Action.LiveStream',
-      onClick: this.onJoinGroupCallClick,
-      verify: this.verifyVideoChatButton.bind(this, 'broadcast')
-    }, {
-      icon: 'videochat',
-      text: 'PeerInfo.Action.VoiceChat',
-      onClick: this.onJoinGroupCallClick,
-      verify: this.verifyVideoChatButton.bind(this, 'group')
     }, {
       icon: 'topics',
       text: 'TopicViewAsTopics',
@@ -625,13 +511,6 @@ export default class ChatTopbar {
       onClick: () => shareContact(this.peerId),
       verify: () => canShareContact(this.peerId)
     }, {
-      icon: 'gift',
-      text: 'Chat.Menu.SendGift',
-      onClick: () => showSendGiftPopup({peerId: this.peerId}),
-      verify: async() => (
-        this.chat.isChannel || (this.chat.peerId.isUser() && !this.chat.isBot && (await this.managers.appUsersManager.isRegularUser(this.peerId)))
-      ) && !(this.chat.type === ChatType.Logs)
-    }, {
       icon: 'message',
       text: 'ChannelDirectMessages.Manage',
       onClick: () => this.onDirectMessagesClick(),
@@ -644,16 +523,6 @@ export default class ChatTopbar {
         this.appSidebarRight.toggleSidebar(true);
       },
       verify: () => !this.chat.monoforumThreadId && this.managers.appProfileManager.canViewStatistics(this.peerId)
-    }, {
-      icon: 'addboost',
-      text: 'BoostChannel',
-      onClick: onBoostClick,
-      verify: async() => this.chat.isBroadcast
-    }, {
-      icon: 'addboost',
-      text: 'BoostGroup',
-      onClick: onBoostClick,
-      verify: async() => this.chat.isMegagroup
     }, {
       icon: 'bots',
       text: 'Settings',
@@ -708,31 +577,6 @@ export default class ChatTopbar {
       verify: async() => {
         const userFull = await this.managers.appProfileManager.getCachedFullUser(this.peerId.toUserId());
         return !!userFull?.pFlags?.blocked;
-      }
-    }, {
-      icon: 'sharingoff',
-      text: 'DisableSharing',
-      onClick: () => {
-        if(!rootScope.premium) {
-          hotReloadGuard.showPremiumPopup({feature: 'pm_noforwards'});
-          return;
-        }
-
-        const cb = () => this.managers.appProfileManager.toggleNoForwards(this.peerId, true);
-        if(this.chat.appSettings.seenTooltips.noForwards) {
-          cb();
-        } else {
-          showNoForwardsPopup(() => {
-            setAppSettings('seenTooltips', 'noForwards', true);
-            cb();
-          });
-        }
-      },
-      verify: async() => {
-        if(!this.peerId.isUser() || this.peerId === rootScope.myId || this.chat.isBot) return false;
-        const userFull = this.chat.fullPeer() as UserFull.userFull;
-        if(!userFull) return false;
-        return !userFull.pFlags.noforwards_my_enabled && !userFull.pFlags.noforwards_peer_enabled;
       }
     }, {
       icon: 'sharingon',
@@ -791,13 +635,6 @@ export default class ChatTopbar {
         });
       }),
       verify: () => this.chat.type === ChatType.Logs
-    }, {
-      icon: 'flag',
-      text: 'ReportChat',
-      onClick: () => {
-        showPeerReport(this.peerId);
-      },
-      verify: this.verifyIfCanReportChat
     }, {
       icon: 'message_crossed',
       text: 'ClearHistory',
@@ -868,8 +705,8 @@ export default class ChatTopbar {
     }
   }
 
-  public blockUser(showReport?: boolean, showDelete?: boolean, onConfirmed?: (promise: Promise<any>) => void) {
-    return blockUserWithConfirmation({peerId: this.peerId, showReport, showDelete, onConfirmed});
+  public blockUser(showDelete?: boolean, onConfirmed?: (promise: Promise<any>) => void) {
+    return blockUserWithConfirmation({peerId: this.peerId, showDelete, onConfirmed});
   }
 
   public attachClickEvent(el: HTMLElement, cb: (e: MouseEvent) => void, noBlur?: boolean) {
@@ -906,10 +743,6 @@ export default class ChatTopbar {
       await openRemoveFeePopup({peerId, parentPeerId, requirePayment, managers: this.managers})
     } catch{}
   }
-
-  private onJoinGroupCallClick = () => {
-    this.chat.appImManager.joinGroupCall(this.peerId);
-  };
 
   private onFilterActionsClick = wrapAsyncClickHandler(async() => {
     const {default: showLogFiltersPopup} = await import('./logFiltersPopup');
@@ -951,27 +784,7 @@ export default class ChatTopbar {
     // first peer change) whose `isStatic` was decided before the chat had a type.
 
     this.btnCall = ButtonIcon('phone', {ariaLabel: 'Call'});
-    this.btnGroupCall = ButtonIcon('videochat', {ariaLabel: 'PeerInfo.Action.VoiceChat'});
-    this.btnGroupCallMenu = ButtonMenuToggle({
-      buttonOptions: {ariaLabel: 'PeerInfo.Action.VoiceChat'},
-      listenerSetter: this.listenerSetter,
-      direction: 'bottom-left',
-      buttons: [{
-        icon: 'videochat',
-        text: 'Rtmp.Topbar.StartVideoChat',
-        onClick: this.onJoinGroupCallClick
-      }, {
-        icon: 'link',
-        text: 'Rtmp.Topbar.StreamWith',
-        onClick: () => {
-          showRtmpStartStreamPopup({peerId: this.peerId});
-        },
-        verify: () => IS_LIVE_STREAM_SUPPORTED
-      }],
-      icon: 'videochat'
-    });
     this.attachClickEvent(this.btnCall, this.onCallClick.bind(this, 'voice'));
-    this.attachClickEvent(this.btnGroupCall, this.onJoinGroupCallClick);
 
     this.listenerSetter.add(rootScope)('welcome_message_new', (message) => {
       if(message.peerId === this.peerId) void this.updateWelcomeMoreButton();

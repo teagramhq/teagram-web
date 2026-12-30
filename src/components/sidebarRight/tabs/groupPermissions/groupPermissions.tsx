@@ -17,12 +17,10 @@ import RangeStepsSelector from '@components/rangeStepsSelector';
 import formatDuration from '@helpers/formatDuration';
 import {wrapFormattedDuration} from '@components/wrappers/wrapDuration';
 import {handleChannelsTooMuch} from '@components/popups/channelsTooMuch';
-import createDoNotRestrictBoostersSection from '@components/sidebarRight/tabs/groupPermissions/doNotRestrictBoostersSection';
 import showConvertToGigagroupPopup from '@components/popups/convertToGigagroup';
 import {ChatPermissions, createSolidTabState} from './sharedPermissions';
 import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import {usePromiseCollector} from '@components/solidJsTabs/promiseCollector';
-import {useHotReloadGuard} from '@lib/solidjs/hotReloadGuard';
 import type {AppGroupPermissionsTab} from '@components/solidJsTabs/tabs';
 import {wrapSolidComponent} from '@helpers/solid/wrapSolidComponent';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
@@ -30,18 +28,17 @@ import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 const GroupPermissions: Component = () => {
   const [tab] = useSuperTab<typeof AppGroupPermissionsTab>();
   const promiseCollector = usePromiseCollector();
-  const {HotReloadGuard} = useHotReloadGuard();
 
-  let chatId = tab.payload.chatId;
+  const chatId = tab.payload.chatId;
+  // * slow mode and exceptions would turn a basic group into a supergroup, which the server cannot do
+  const isChannel = apiManagerProxy.getChat(chatId)._ === 'channel';
 
   const saveCallbacks: Array<() => any> = [];
   const participants: Map<PeerId, ChannelParticipant.channelParticipantBanned> = new Map();
 
   const solidState = createSolidTabState<{
     rights?: ChatBannedRights.chatBannedRights,
-    stars?: number,
-    slowModeSeconds?: number,
-    boostsUnrestrict?: number
+    slowModeSeconds?: number
   }>({
     tab,
     save: async() => {
@@ -58,15 +55,10 @@ const GroupPermissions: Component = () => {
   let slowmodeContent!: HTMLDivElement;
   let exceptionsAdd!: HTMLDivElement;
   let exceptionsList!: HTMLDivElement;
-  const [chargeElement, setChargeElement] = createSignal<HTMLElement>();
-  const [boostersElement, setBoostersElement] = createSignal<HTMLElement>();
   const [convertRow, setConvertRow] = createSignal<HTMLElement>();
   const [slowmodeCaption, setSlowmodeCaption] = createSignal<HTMLElement>();
 
   const build = async() => {
-    const chat = apiManagerProxy.getChat(chatId);
-    const isChannel = chat._ === 'channel';
-
     const chatPermissions = new ChatPermissions({
       chatId: chatId,
       listenerSetter: tab.listenerSetter,
@@ -83,33 +75,7 @@ const GroupPermissions: Component = () => {
       return tab.managers.appChatsManager.editChatDefaultBannedRights(chatId, chatPermissions.takeOut());
     });
 
-    if(isChannel) {
-      const {default: createChargeForMessagesSection} = await import('./chargeForMessasgesSection');
-
-      const initialStars = +chat.send_paid_messages_stars || 0;
-      solidState.setInitial({stars: initialStars});
-
-      const {element, dispose, promise} = createChargeForMessagesSection(
-        {
-          initialStars,
-          onStarsChange: (stars) => void solidState.set({stars})
-        },
-        HotReloadGuard
-      );
-
-      await promise;
-
-      setChargeElement(element);
-
-      tab.middlewareHelper.get().onDestroy(() => void dispose());
-
-      saveCallbacks.push(() => {
-        const {stars} = solidState.store;
-
-        if(initialStars === stars) return;
-        return tab.managers.appChatsManager.updateChannelPaidMessagesPrice(chat.id, stars);
-      });
-    }
+    if(!isChannel) return;
 
     const chatFull = await tab.managers.appProfileManager.getChatFull(chatId);
 
@@ -169,34 +135,8 @@ const GroupPermissions: Component = () => {
       });
     }
 
-    if(isChannel) {
-      const initialBoosts = (chatFull as ChatFull.channelFull).boosts_unrestrict;
-      const {element, dispose} = createDoNotRestrictBoostersSection({
-        initialBoosts,
-        onChange: (value) => {
-          solidState.set({boostsUnrestrict: value});
-        },
-        show: () => !!solidState.store.slowModeSeconds
-      });
-      solidState.setInitial({boostsUnrestrict: initialBoosts});
-      tab.middlewareHelper.get().onDestroy(dispose);
-      setBoostersElement(element);
-
-      saveCallbacks.push(() => {
-        const {boostsUnrestrict} = solidState.store;
-        if(initialBoosts === boostsUnrestrict) {
-          return;
-        }
-
-        return tab.managers.appChatsManager.setBoostsToUnblockRestrictions(
-          chatId,
-          boostsUnrestrict
-        );
-      });
-    }
-
-    if(isChannel) {
-      const channel = chat as Chat.channel;
+    {
+      const channel = apiManagerProxy.getChat(chatId) as Chat.channel;
       const flags = channel.pFlags;
       if(flags.creator && flags.megagroup && !flags.gigagroup) {
         const config = await tab.managers.apiManager.getConfig();
@@ -381,18 +321,7 @@ const GroupPermissions: Component = () => {
         return loader.load();
       };
 
-      if(await tab.managers.appChatsManager.isChannel(chatId)) {
-        await setLoader();
-      } else {
-        setLength();
-
-        tab.listenerSetter.add(rootScope)('dialog_migrate', ({migrateFrom, migrateTo}) => {
-          if(chatId === migrateFrom) {
-            chatId = migrateTo;
-            setLoader();
-          }
-        });
-      }
+      await setLoader();
     }
   };
 
@@ -407,20 +336,22 @@ const GroupPermissions: Component = () => {
       <Section name="ChannelPermissionsHeader">
         <div ref={permissionsContent} />
       </Section>
-      {chargeElement()}
-      <Section name="Slowmode" caption={slowmodeCaption()}>
-        <div ref={slowmodeContent} />
-      </Section>
-      {boostersElement()}
+      <Show when={isChannel}>
+        <Section name="Slowmode" caption={slowmodeCaption()}>
+          <div ref={slowmodeContent} />
+        </Section>
+      </Show>
       <Show when={convertRow()}>
         <Section name="BroadcastGroup" caption="BroadcastGroupConvertInfo">
           {convertRow()}
         </Section>
       </Show>
-      <Section name="PrivacyExceptions">
-        <div ref={exceptionsAdd} />
-        <div ref={exceptionsList} class="chatlist-container" />
-      </Section>
+      <Show when={isChannel}>
+        <Section name="PrivacyExceptions">
+          <div ref={exceptionsAdd} />
+          <div ref={exceptionsList} class="chatlist-container" />
+        </Section>
+      </Show>
     </>
   );
 };
