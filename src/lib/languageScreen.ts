@@ -59,17 +59,23 @@ export const useLanguageScreenOffered = () => {
  * the translation controls, or else anything at all. The app config is waited for, as a link can come
  * before it is in. Nothing runs once the tab has left the account that asked.
  */
-export const withLanguageScreen = (control: string, then: (offered: boolean) => unknown) => {
+export const withLanguageScreen = async(control: string, then: (offered: boolean) => unknown) => {
   const session = getAccountSession();
   const managers = bindManagersToSession(rootScope.managers);
-  return Promise.resolve(managers.apiManager.getAppConfig())
-  .catch((err: {type?: string}) => {
-    if(err.type !== 'MIDDLEWARE') console.error('no app config for the Language screen', err);
-    return useAppConfig();
-  })
-  .then((appConfig) => {
-    if(TRANSLATION_CONTROLS.includes(control)) return !isTranslationControlMissing(control, appConfig);
-    return isTranslationOn(appConfig) || getWebLanguages().then((languages) => !!languages.length, () => true);
-  })
-  .then((offered) => isSessionLeaving(session) ? undefined : then(offered));
+  let appConfig: ReturnType<typeof useAppConfig>;
+  try {
+    appConfig = await managers.apiManager.getAppConfig();
+  } catch(err) {
+    // * MIDDLEWARE is the switch of account below
+    if((err as ApiError).type !== 'MIDDLEWARE') console.error('no app config for the Language screen', err);
+    appConfig = useAppConfig();
+  }
+
+  // * before the languages are asked for: that would go to the account shown now
+  if(isSessionLeaving(session)) return;
+
+  const offered = TRANSLATION_CONTROLS.includes(control) ?
+    !isTranslationControlMissing(control, appConfig) :
+    isTranslationOn(appConfig) || await getWebLanguages().then((languages) => !!languages.length, () => true);
+  return isSessionLeaving(session) ? undefined : then(offered);
 };

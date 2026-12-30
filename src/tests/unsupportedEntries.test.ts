@@ -327,6 +327,30 @@ describe('a link to something the server does not have says so, and asks the ser
     expect(openSettingsDeepLink).not.toHaveBeenCalled();
   });
 
+  // * the config is what a link waits for first: nothing is asked of the account shown after it
+  test.each([
+    ['the request is dropped', (config: any) => config.reject({type: 'MIDDLEWARE'}), () => setCurrentAccount(2)],
+    ['the answer still arrives', (config: any) => config.resolve({}), () => setAccountSwitchingTo(2)]
+  ])('tg://settings/language asks for no languages after a switch of account before the config: %s', async(_, settle, leave) => {
+    vi.mocked(openSettingsDeepLink).mockClear();
+    const previous = rootScope.managers;
+    const config = deferredPromise<object>();
+    const invokeApiCacheable = vi.fn(async(): Promise<unknown[]> => []);
+    rootScope.managers = {apiManager: {getAppConfig: () => config, invokeApiCacheable, clearCache: async() => {}}} as any;
+    const opened = mocks.anchors.settings({pathnameParams: ['language'], uriParams: {}});
+
+    leave();
+    settle(config);
+    await opened;
+
+    setAccountSwitchingTo(undefined);
+    setCurrentAccount(1);
+    rootScope.managers = previous;
+    expect(invokeApiCacheable).not.toHaveBeenCalled();
+    expect(featureUnavailable).not.toHaveBeenCalled();
+    expect(openSettingsDeepLink).not.toHaveBeenCalled();
+  });
+
   test.each([
     ['new', 'contact'],
     ['contacts', 'new'],
