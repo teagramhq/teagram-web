@@ -48,7 +48,9 @@ export function createChatServices(
       }
     },
     canInsertMap: async() => {
-      if(!await managers.appMessagesManager.isRichMessageMapAvailable()) return false;
+      const request = input.attachEditorRequest;
+      // what opened over the chat meanwhile gets neither the picker nor the Premium popup
+      if(!await managers.appMessagesManager.isRichMessageMapAvailable() || request !== input.attachEditorRequest) return false;
       if(rootScope.premium) return true;
       hotReloadGuard.showPremiumPopup();
       return false;

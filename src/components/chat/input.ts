@@ -295,8 +295,11 @@ function isFieldOfChat({chat, messageInput}: {chat: ChatInput['chat'], messageIn
 export default class ChatInput {
   private richMessageInput: RichMessageInputController;
   private richMessageInputLoad: Promise<void>;
-  /** moves on with each attach menu choice and on leaving the chat: what waits for the editor then does nothing */
-  private attachEditorRequest = 0;
+  /**
+   * @internal — read by the composer's editor services too. Moves on with each attach menu choice and on
+   * leaving the chat: what waits for the editor then does nothing
+   */
+  public attachEditorRequest = 0;
   private inputField: InputFieldAnimated;
   public get messageInputField() {return this.richMessageInput?.field || this.inputField;}
   private get messageInputEditor() {return this.richMessageInput?.editor;}
@@ -1522,23 +1525,24 @@ export default class ChatInput {
       richMessageAction: 'article',
       textElement: createAttachPremiumLabel('Chat.Input.Attach.Article', true),
       onClick: async() => {
-        if(!this.richMessageInput) {
-          contextMenuController.close();
-          // focused while the click lasts: a phone raises no keyboard for a later focus
-          this.messageInput.focus();
-          if(!await this.loadMessageInputForAttach((input) => input.expandable)) return;
-          this.setMessageInputExpanded(true, true);
-          this.messageInputEditor.focusAtEnd();
-          return;
-        }
-
-        this.setMessageInputExpanded(true, true);
+        const wasMounted = !!this.richMessageInput;
+        if(wasMounted) this.setMessageInputExpanded(true, true);
         // the menu's focus trap would pull the caret back and then hand it to the attach button
         contextMenuController.close();
-        runAttachEditorCommand((editor) => {
-          editor.focus();
-          return true;
-        });
+        if(wasMounted) {
+          runAttachEditorCommand((editor) => {
+            editor.focus();
+            return true;
+          });
+        } else {
+          // focused while the click lasts: a phone raises no keyboard for a later focus
+          this.messageInput.focus();
+        }
+
+        // an editor still starting may yet find no rich text to be written, and fold back
+        if(!await this.loadMessageInputForAttach((input) => input.expandable) || wasMounted) return;
+        this.setMessageInputExpanded(true, true);
+        this.messageInputEditor.focusAtEnd();
       },
       verify: () => this.richMessageInput ?
         this.richMessageInput.expandable :
@@ -2077,7 +2081,10 @@ export default class ChatInput {
     });
 
     this.listenerSetter.add(this.appImManager)('peer_changing', (chat) => {
-      if(this.chat === chat && (this.chat.type === ChatType.Chat || this.chat.type === ChatType.Discussion)) {
+      if(this.chat !== chat) return;
+      // another direct messages thread of the channel keeps the peer and thread the field's context knows
+      ++this.attachEditorRequest;
+      if(this.chat.type === ChatType.Chat || this.chat.type === ChatType.Discussion) {
         this.saveDraft();
       }
     });

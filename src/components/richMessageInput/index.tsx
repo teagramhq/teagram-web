@@ -149,7 +149,10 @@ export class RichMessageInputController {
         restoreFocus = false;
       }, {listenerSetter: this.listenerSetter, cancelMouseDown: true});
     }
+    // the editor mounts editable: a lock put on the plain field holds
+    const locked = this.input.contentEditable === 'false';
     this.editor = createEditor(this.input, this.editorOptions());
+    if(locked) this.editor.setEditable(false);
     this.toolbar = new EditorToolbar({
       getEditor: () => this.editor,
       expandButton: this.expandButton,
