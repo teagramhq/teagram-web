@@ -1,5 +1,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import '@helpers/peerIdPolyfill';
+import {createComponent, render} from 'solid-js/web';
+import {ChecklistBubble} from '@components/chat/bubbles/checklist';
 import ChatContextMenu from '@components/chat/contextMenu';
 import SendMenu from '@components/chat/sendContextMenu';
 import {ChatType} from '@components/chat/chatType';
@@ -158,6 +160,32 @@ it.each([
 
   const translate = menu.buttons.find((button: any) => button.text === 'TranslateMessage');
   expect(!!await translate.verify()).toBe(offered);
+});
+
+it('a checklist that already exists still shows its tasks, and its menu offers no new ones', () => {
+  rootScope.myId = (1 as UserId).toPeerId(false);
+  const text = (text: string) => ({_: 'textWithEntities' as const, text, entities: [] as any[]});
+  const message = {
+    _: 'message', mid: 7, peerId: rootScope.myId, pFlags: {out: true},
+    media: {_: 'messageMediaToDo', todo: {
+      _: 'todoList', pFlags: {others_can_append: true}, title: text('Trip'),
+      list: [{_: 'todoItem', id: 1, title: text('Tickets')}, {_: 'todoItem', id: 2, title: text('Passport')}]
+    }}
+  } as any;
+
+  const root = document.createElement('div');
+  document.body.append(root);
+  const dispose = render(() => createComponent(ChecklistBubble, {out: false, message, chat: {} as any, richTextOptions: {}}), root);
+
+  const tasks = [...root.querySelectorAll('[data-checklist-item-id]')].map((task) => task.textContent);
+  expect(tasks).toEqual(['Tickets', 'Passport']);
+  expect(root.textContent).toContain('Trip');
+  dispose();
+
+  const menu = new ChatContextMenu({type: ChatType.Chat, appConfig: {}} as any, {} as any) as any;
+  Object.assign(menu, {message});
+  menu.setButtons();
+  expect(menu.buttons.map((button: any) => button.text)).not.toContain('ChecklistAddTasks');
 });
 
 it('the menu of a tag on an old saved message says the server does not have the feature, and does not open', () => {
