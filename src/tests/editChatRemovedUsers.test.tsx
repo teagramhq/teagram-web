@@ -45,7 +45,7 @@ vi.mock('@components/rowTsx', () => {
   return {default: Row};
 });
 vi.mock('@components/section', () => ({
-  default: (props: any) => <section>{props.children}</section>
+  default: (props: any) => <section>{props.children}<div class="caption">{props.caption}</div></section>
 }));
 vi.mock('@components/solidJsTabs', () => ({AppDirectMessagesTab: {}}));
 vi.mock('@environment/standalone', () => ({default: false}));
@@ -153,11 +153,14 @@ function makeBannedParticipant(): ChannelParticipant.channelParticipantBanned {
   };
 }
 
-function findRemovedUsersSubtitle(container: HTMLElement) {
-  const row = Array.from(container.querySelectorAll('.row')).find((element) => {
-    return element.textContent?.includes('ChannelBlockedUsers');
+function findRow(container: HTMLElement, title: string) {
+  return Array.from(container.querySelectorAll('.row')).find((element) => {
+    return element.textContent?.includes(title);
   });
-  return row?.querySelector('.subtitle')?.textContent;
+}
+
+function findRemovedUsersSubtitle(container: HTMLElement) {
+  return findRow(container, 'ChannelBlockedUsers')?.querySelector('.subtitle')?.textContent;
 }
 
 describe('EditChat removed users summary', () => {
@@ -261,7 +264,7 @@ describe('EditChat removed users summary', () => {
     });
   });
 
-  async function rowsOf(chat: {_: 'chat' | 'channel', pFlags: any}) {
+  async function rowsOf(chat: {_: 'chat' | 'channel', pFlags: any}, full: object = {}) {
     mocks.chat.mockResolvedValue({id: chatId, title: 'Test', photo: {_: 'chatPhotoEmpty'}, date: 1, ...chat});
     mocks.chatFull.mockResolvedValue({
       _: chat._ === 'chat' ? 'chatFull' : 'channelFull',
@@ -269,7 +272,8 @@ describe('EditChat removed users summary', () => {
       about: '',
       pFlags: {},
       participants_count: 4,
-      available_reactions: {_: 'chatReactionsNone'}
+      available_reactions: {_: 'chatReactionsNone'},
+      ...full
     });
     await renderTab();
     await vi.waitFor(() => expect(container.textContent).toContain('PeerInfo.Administrators'));
@@ -314,5 +318,28 @@ describe('EditChat removed users summary', () => {
     for(const key of ['GroupType', 'InviteLinks', 'ChatHistory', 'Community.AddGroup', ...unsupported]) {
       expect(text).not.toContain(key);
     }
+  });
+
+  // * the server does not list links, so no number would be right
+  it('puts no number on the invite links row of a channel', async() => {
+    const link = {_: 'chatInviteExported', link: 'https://t.me/+a', pFlags: {}};
+    for(const exported_invite of [undefined, link]) {
+      await rowsOf({_: 'channel', pFlags: {creator: true, broadcast: true}}, {exported_invite});
+
+      const row = findRow(container, 'InviteLinks');
+      expect(row).toBeDefined();
+      expect(row.querySelector('.subtitle')).toBeNull();
+      dispose();
+    }
+  });
+
+  it.each([
+    ['a channel', {_: 'channel', pFlags: {creator: true, broadcast: true}}, 'Channel.DescriptionHolderDescrpiton'],
+    ['a supergroup', {_: 'channel', pFlags: {creator: true, megagroup: true}}, 'PeerInfo.SetAboutDescription'],
+    ['a basic group', {_: 'chat', pFlags: {creator: true}}, 'PeerInfo.SetAboutDescription']
+  ] as const)('says what the description of %s is for', async(_, chat, key) => {
+    await rowsOf(chat);
+
+    expect(container.querySelector('.caption').textContent).toBe(key);
   });
 });
