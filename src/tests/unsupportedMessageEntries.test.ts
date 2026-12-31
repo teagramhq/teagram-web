@@ -219,6 +219,31 @@ it('an old checklist in Saved Messages is not edited from the message menu or a 
   expect([...submenu.children].map((button) => button.textContent)).toEqual(['Copy']);
 });
 
+it('the menu of a message whose read time is hidden from me offers no way to see it', async() => {
+  rootScope.myId = (1 as UserId).toPeerId(false);
+  const peerId = (2 as UserId).toPeerId(false);
+  const getOutboxReadDate = vi.fn(async() => Promise.reject({type: 'YOUR_PRIVACY_RESTRICTED'}));
+  const managers = {appMessagesManager: {getOutboxReadDate, getGroupsFirstMessage: async(message: any) => message}};
+  const menu = new ChatContextMenu({type: ChatType.Chat, peerId, selection: {isSelecting: false}} as any, managers as any) as any;
+  let views: any;
+  Object.assign(menu, {
+    message: {_: 'message', mid: 7, peerId, pFlags: {out: true}},
+    peerId,
+    filterButtons: async(buttons: any[]) => {
+      views = buttons.find((button) => button.localName === 'views');
+      views.textElement = document.createElement('span');
+      return [views];
+    }
+  });
+  await menu.init();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(getOutboxReadDate).toHaveBeenCalled();
+  expect(mocks.menu.contains(views.element)).toBe(false);
+  expect(mocks.menu.textContent).not.toContain('PmReadShowWhen');
+  expect(views.textElement.querySelector('.show-when')).toBeNull();
+});
+
 it('the menu of a tag on an old saved message says the server does not have the feature, and does not open', () => {
   rootScope.myId = (1 as UserId).toPeerId(false);
   const menu = new ChatContextMenu({type: ChatType.Chat, selection: {isSelecting: false, canSelectBubble: () => true}} as any, {} as any);

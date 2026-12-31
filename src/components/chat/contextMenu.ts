@@ -56,7 +56,6 @@ import AppStatisticsTab from '@components/sidebarRight/tabs/statistics';
 import {ChatType} from './chatType';
 import {canEditMessageMediaWithEditor, getEditMediaLangKey} from './editMessageMedia';
 import {formatFullSentTime} from '@helpers/date';
-import showToggleReadDatePopup from '@components/popups/toggleReadDate';
 import rootScope from '@lib/rootScope';
 import apiManagerProxy from '@lib/apiManagerProxy';
 import {canEditMemberTag} from '@appManagers/utils/chats/memberTag';
@@ -989,11 +988,7 @@ export default class ChatContextMenu {
       verify: () => isAnchoredEphemeralMessage(this.message)
     }, {
       // secondary: true,
-      onClick: () => {
-        if(this.canViewReadTime === false) {
-          showToggleReadDatePopup(this.peerId, 'readTime');
-        }
-      },
+      onClick: noop,
       verify: () => this.peerId.isUser() && this.managers.appMessagesManager.canViewMessageReadParticipants(this.message),
       notDirect: () => true,
       localName: 'views',
@@ -1720,21 +1715,14 @@ export default class ChatContextMenu {
         // loader.replaceWith(i18n('PmRead'), ' ', formatFullSentTime(outboxReadDate.date, false, false));
         // loader.replaceWith(i18n('Chat.ContextMenu.Read'), ' ', formatFullSentTime(outboxReadDate.date, false, false));
         loader.replaceWith(formatFullSentTime(outboxReadDate.date, true, false));
-      }, (err) => {
+      }, () => {
         if(!middleware()) {
           return;
         }
 
-        if((err as ApiError).type !== 'YOUR_PRIVACY_RESTRICTED') {
-          delimiter.remove();
-          viewsButton.element.remove();
-          return;
-        }
-
-        this.canViewReadTime = false;
-        const when = i18n('PmReadShowWhen');
-        when.classList.add('show-when');
-        loader.replaceWith(i18n('Chat.ContextMenu.Read'), ' ', when);
+        // * a read time that cannot be shown leaves no entry: there is nothing to do about it
+        delimiter.remove();
+        viewsButton.element.remove();
       });
     } else if(viewsButton) {
       const reactions = (this.message as Message.message).reactions;

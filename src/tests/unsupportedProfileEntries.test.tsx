@@ -129,6 +129,21 @@ describe('a profile', () => {
     expect(shown).not.toContain('ReportChat');
   });
 
+  it('of a person whose last seen is hidden from me shows the status and no way to see the time', async() => {
+    const userId = 5 as UserId;
+    // * the header the status stands in is left out of this file's profile, so it is drawn by itself
+    const mainSection = PeerProfile.MainSection;
+    PeerProfile.MainSection = () => <PeerProfile.SubtitleStatus />;
+    await show(userId.toPeerId(false), {
+      _: 'user', id: userId, first_name: 'Ada', pFlags: {}, status: {_: 'userStatusRecently', pFlags: {by_me: true}}
+    }, {_: 'userFull', id: userId, pFlags: {}});
+    PeerProfile.MainSection = mainSection;
+
+    expect(root.querySelector('.profile-subtitle-text')).not.toBeNull();
+    expect(root.querySelector('.show-when')).toBeNull();
+    expect(root.textContent).not.toContain('StatusHiddenShow');
+  });
+
   it('of a channel with a live stream offers no gift, report, stream or video chat', async() => {
     const chatId = 7 as ChatId;
     await show(chatId.toPeerId(true), {
