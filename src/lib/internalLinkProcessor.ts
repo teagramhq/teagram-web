@@ -846,7 +846,10 @@ export class InternalLinkProcessor {
             if(!await openSettingsDeepLink(path, uriParams.highlight, appSidebarLeft)) {
               showUnsupportedLinkToast();
             }
-          }).catch((err) => console.error('settings link failed', path, err));
+          }).catch((err) => {
+            console.error('settings link failed', path, err);
+            showUnsupportedLinkToast();
+          });
         };
 
         switch(path) {

@@ -15,7 +15,8 @@ import showGiftLinkPopup from '@components/popups/giftLink';
 import {setAccountSwitchingTo, setCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import deferredPromise from '@helpers/cancellablePromise';
 import {openSettingsDeepLink} from '@lib/settingsSearch/navigate';
-import removedSettingsLinks from '../scripts/in/removed-settings-links.json';
+import {toastNew} from '@components/toast';
+import {getWebLanguages} from '@lib/languageScreen';
 
 // * the entries the server cannot serve are not built at all
 
@@ -269,12 +270,91 @@ describe('a link to something the server does not have says so, and asks the ser
     expectUnavailable();
   });
 
-  // * the links copied from the search before these rows were removed
+  // * the links to the rows of the issue's table, written out: one the processor forgets fails here
   test.each([
-    ['notifications', 'ReactionsNotifyMessages'],
-    ['privacy/last-seen', 'HideReadTime'],
-    ['edit', 'BusinessHours']
-  ])('tg://settings/%s?highlight=%s', async(path, highlight) => {
+    ['Profile: birthday, personal channel', 'edit?highlight=EditProfile.AddBirthdayRow'],
+    ['Profile: birthday, personal channel', 'edit?highlight=EditProfile.PersonalChannel.Add'],
+    ['Profile: birthday, personal channel', 'edit?highlight=EditProfile.PersonalChannel.Label'],
+    ['Profile: birthday, personal channel', 'edit?highlight=EditProfile.PersonalChannel.PickerTitle'],
+    ['Profile: birthday, personal channel', 'edit?highlight=EditProfile.PersonalChannel.Remove'],
+    ['Notifications: contact joined, reactions', 'notifications/new-contacts'],
+    ['Notifications: contact joined, reactions', 'notifications?highlight=ContactJoined'],
+    ['Notifications: contact joined, reactions', 'notifications?highlight=NotificationsOther'],
+    ['Notifications: contact joined, reactions', 'notifications?highlight=Reactions'],
+    ['Notifications: contact joined, reactions', 'notifications?highlight=ReactionsNotifyContacts'],
+    ['Notifications: contact joined, reactions', 'notifications?highlight=ReactionsNotifyEveryone'],
+    ['Notifications: contact joined, reactions', 'notifications?highlight=ReactionsNotifyFrom'],
+    ['Notifications: contact joined, reactions', 'notifications?highlight=ReactionsNotifyMessages'],
+    ['Notifications: contact joined, reactions', 'notifications?highlight=ReactionsNotifyStories'],
+    ['Privacy: who sees and reaches the account', 'privacy/phone-number'],
+    ['Privacy: who sees and reaches the account', 'privacy/phone-number/always'],
+    ['Privacy: who sees and reaches the account', 'privacy/phone-number/never'],
+    ['Privacy: who sees and reaches the account', 'privacy/profile-photos'],
+    ['Privacy: who sees and reaches the account', 'privacy/profile-photos/always'],
+    ['Privacy: who sees and reaches the account', 'privacy/profile-photos/never'],
+    ['Privacy: who sees and reaches the account', 'privacy/bio'],
+    ['Privacy: who sees and reaches the account', 'privacy/bio/always'],
+    ['Privacy: who sees and reaches the account', 'privacy/bio/never'],
+    ['Privacy: who sees and reaches the account', 'privacy/calls'],
+    ['Privacy: who sees and reaches the account', 'privacy/calls/always'],
+    ['Privacy: who sees and reaches the account', 'privacy/calls/never'],
+    ['Privacy: who sees and reaches the account', 'privacy/calls/p2p'],
+    ['Privacy: who sees and reaches the account', 'privacy/calls/p2p/always'],
+    ['Privacy: who sees and reaches the account', 'privacy/calls/p2p/never'],
+    ['Privacy: who sees and reaches the account', 'privacy/forwards'],
+    ['Privacy: who sees and reaches the account', 'privacy/forwards/always'],
+    ['Privacy: who sees and reaches the account', 'privacy/forwards/never'],
+    ['Privacy: who sees and reaches the account', 'privacy/invites'],
+    ['Privacy: who sees and reaches the account', 'privacy/invites/always'],
+    ['Privacy: who sees and reaches the account', 'privacy/invites/never'],
+    ['Privacy: who sees and reaches the account', 'privacy/birthday'],
+    ['Privacy: who sees and reaches the account', 'privacy/birthday/always'],
+    ['Privacy: who sees and reaches the account', 'privacy/birthday/never'],
+    ['Privacy: who sees and reaches the account', 'privacy?highlight=PrivacyPhoneTitle'],
+    ['Privacy: who sees and reaches the account', 'privacy?highlight=PrivacyProfilePhotoTitle'],
+    ['Privacy: who sees and reaches the account', 'privacy?highlight=Privacy.BioRow'],
+    ['Privacy: who sees and reaches the account', 'privacy?highlight=WhoCanCallMe'],
+    ['Privacy: who sees and reaches the account', 'privacy?highlight=FilterChats'],
+    ['Privacy: who sees and reaches the account', 'privacy?highlight=WhoCanAddMe'],
+    ['Privacy: who sees and reaches the account', 'privacy?highlight=Privacy.BirthdayRow'],
+    ['Privacy: who sees and reaches the account', 'privacy?highlight=Privacy.GiftsRow'],
+    ['Privacy: who sees and reaches the account', 'privacy?highlight=Privacy.SavedMusicRow'],
+    ['Privacy: voice messages, who can send me messages', 'privacy/voice'],
+    ['Privacy: voice messages, who can send me messages', 'privacy/voice/always'],
+    ['Privacy: voice messages, who can send me messages', 'privacy/voice/never'],
+    ['Privacy: voice messages, who can send me messages', 'privacy/messages'],
+    ['Privacy: voice messages, who can send me messages', 'privacy/messages/set-price'],
+    ['Privacy: voice messages, who can send me messages', 'privacy/messages/remove-fee'],
+    ['Privacy: hide read time', 'privacy/last-seen/hide-read-time'],
+    ['Privacy: hide read time', 'privacy/last-seen?highlight=HideReadTime'],
+    ['Privacy: auto-delete messages', 'privacy?highlight=AutoDeleteMessages'],
+    ['Privacy: cloud drafts, payment info', 'privacy/data-settings/delete-cloud-drafts'],
+    ['Privacy: cloud drafts, payment info', 'privacy/data-settings/clear-payment-info'],
+    ['Privacy: cloud drafts, payment info', 'privacy?highlight=PrivacyDeleteCloudDrafts'],
+    ['Privacy: cloud drafts, payment info', 'privacy?highlight=PrivacyPayments'],
+    ['Privacy: cloud drafts, payment info', 'privacy?highlight=PrivacyPaymentsClear'],
+    ['Privacy: cloud drafts, payment info', 'privacy?highlight=PrivacyClearPayment'],
+    ['Privacy: cloud drafts, payment info', 'privacy?highlight=PrivacyClearShipping'],
+    ['General: chat wallpaper', 'appearance/wallpapers/choose-photo'],
+    ['General: chat wallpaper', 'appearance/wallpapers?highlight=ChatBackground.UploadWallpaper'],
+    ['General: chat wallpaper', 'appearance/wallpapers?highlight=ChatBackground.Blur'],
+    ['Stickers: quick reaction', 'appearance/stickers-and-emoji/emoji/quick-reaction'],
+    ['Stickers: quick reaction', 'appearance/stickers-and-emoji?highlight=DoubleTapSetting'],
+    ['Folders: show folder tags', 'folders/show-tags'],
+    ['Folders: show folder tags', 'folders?highlight=FolderShowTags'],
+    ['Premium', 'premium'],
+    ['Premium: Business', 'edit?highlight=TelegramBusiness'],
+    ['Premium: Business', 'edit?highlight=BusinessHours'],
+    ['Premium: Business', 'edit?highlight=BusinessHoursProfileFullOpen'],
+    ['Premium: Business', 'edit?highlight=BusinessLocation'],
+    ['Premium: Business', 'edit?highlight=ChatAutomation.Title'],
+    ['Premium: Business', 'edit?highlight=ChatAutomation.Off'],
+    ['Premium: Business', 'edit?highlight=ChatAutomation.ProfileLabel'],
+    ['Premium: Business', 'edit?highlight=ChatAutomation.LoadFailed'],
+    ['Premium: Send a Gift', 'send-gift'],
+    ['Premium: Send a Gift', 'send-gift/self']
+  ])('%s: tg://settings/%s', async(_, link) => {
+    const [path, highlight] = link.split('?highlight=');
     await Promise.resolve(mocks.anchors.settings({pathnameParams: path.split('/'), uriParams: {highlight}})).catch((): void => undefined);
     expectUnavailable();
   });
@@ -350,6 +430,37 @@ describe('a link to something the server does not have says so, and asks the ser
     expect(openSettingsDeepLink).toHaveBeenCalledWith(path, undefined, expect.anything());
   });
 
+  test.each([
+    ['language', {}],
+    ['devices', undefined]
+  ])('tg://settings/%s that fails to open says the link is not supported', async(path, appConfig) => {
+    vi.mocked(toastNew).mockClear();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(openSettingsDeepLink).mockRejectedValueOnce(new Error('chunk unavailable'));
+    await useServer(appConfig ?? {}, () => mocks.anchors.settings({pathnameParams: [path], uriParams: {}}));
+    await vi.waitFor(() => expect(toastNew).toHaveBeenCalledWith({langPackKey: 'Link.NotSupported'}));
+  });
+
+  // * a rejection can carry no value
+  test('a language list refused with nothing passes the refusal on', async() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const previous = rootScope.managers;
+    rootScope.managers = {apiManager: {invokeApiCacheable: () => Promise.reject(), clearCache: async() => {}}} as any;
+    const languages = getWebLanguages();
+    rootScope.managers = previous;
+    await expect(languages).rejects.toBeUndefined();
+  });
+
+  test('tg://settings/language opens the screen when the app config is refused with nothing', async() => {
+    vi.mocked(openSettingsDeepLink).mockClear();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const previous = rootScope.managers;
+    rootScope.managers = {apiManager: {getAppConfig: () => Promise.reject(), invokeApiCacheable: async(): Promise<unknown[]> => [], clearCache: async() => {}}} as any;
+    await mocks.anchors.settings({pathnameParams: ['language'], uriParams: {}});
+    rootScope.managers = previous;
+    await vi.waitFor(() => expect(openSettingsDeepLink).toHaveBeenCalledWith('language', undefined, expect.anything()));
+  });
+
   // * the account the link was opened on is gone before the server answers
   test.each([
     ['the request is dropped', (answer: any) => answer.reject({type: 'MIDDLEWARE'}), () => setCurrentAccount(2)],
@@ -406,8 +517,7 @@ describe('a link to something the server does not have says so, and asks the ser
     ['settings', 'my-profile/archived-posts'],
     ['settings', 'language/show-button'],
     ['settings', 'language/translate-chats'],
-    ['settings', 'language/do-not-translate'],
-    ...removedSettingsLinks.map((path) => ['settings', path])
+    ['settings', 'language/do-not-translate']
   ])('tg://%s/%s', async(name, link) => {
     const [path, highlight] = link.split('?highlight=');
     const args = {pathnameParams: path.split('/'), uriParams: {highlight}};

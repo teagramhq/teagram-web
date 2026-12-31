@@ -17,10 +17,10 @@ const [hasWebLanguages, setHasWebLanguages] = createRoot(() => createSignal(fals
 export const getWebLanguages = (): Promise<LangPackLanguage[]> => {
   const managers = bindManagersToSession(rootScope.managers);
   return Promise.resolve(managers.apiManager.invokeApiCacheable('langpack.getLanguages', {lang_pack: 'web'}))
-  .catch(async(err: {type?: string}): Promise<LangPackLanguage[]> => {
-    if(err.type === 'LANG_PACK_INVALID') return [];
+  .catch(async(err: {type?: string} | undefined): Promise<LangPackLanguage[]> => {
+    if(err?.type === 'LANG_PACK_INVALID') return [];
     // * the tab switched accounts meanwhile: nothing was learnt
-    if(err.type === 'MIDDLEWARE') throw err;
+    if(err?.type === 'MIDDLEWARE') throw err;
     console.error('the language list could not be asked for', err);
     // * a list that could not be asked for says nothing about the server, so the entry stays
     setHasWebLanguages(true);
@@ -87,7 +87,7 @@ export const withLanguageScreen = async(control: string, then: (offered: boolean
     appConfig = await managers.apiManager.getAppConfig();
   } catch(err) {
     // * MIDDLEWARE is the switch of account below
-    if((err as ApiError).type !== 'MIDDLEWARE') console.error('no app config for the Language screen', err);
+    if((err as ApiError | undefined)?.type !== 'MIDDLEWARE') console.error('no app config for the Language screen', err);
     appConfig = useAppConfig();
     isUnknown = !isAppConfigKept();
   }
