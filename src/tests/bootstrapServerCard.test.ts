@@ -818,7 +818,7 @@ describe('a saved server that did not answer at first', () => {
     press('Create account');
 
     await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledOnce());
-    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBe('1');
+    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBe(OTHER);
   });
 
   it('says so and can be retried when the server cannot be stored', async() => {
@@ -2959,9 +2959,19 @@ describe('the saved host left unchanged on the server field', () => {
     press('Create account');
 
     await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
-    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBe('1');
+    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBe(OTHER);
     expect(takeUsernameToSubmit(OTHER)).toBe('');
     expect(takeUsernameDraft(OTHER)).toBe('Alice_123');
+  });
+
+  it('keeps "Create account" for this server when another tab saved a different one', async() => {
+    await changing();
+    localStorage.setItem(SERVER_CHOICE_KEY, 'third.example');
+
+    press('Create account');
+
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBe(OTHER);
   });
 
   it('sends nothing on "Cancel"', async() => {
@@ -2985,7 +2995,7 @@ describe('"Create account" through the reload that drops another server\'s worke
     await card.own(OWN, {register: true});
 
     expect(reload).toHaveBeenCalledOnce();
-    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBe('1');
+    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBe(OWN);
   });
 });
 
@@ -3901,7 +3911,7 @@ describe('a link without a host opened after "Create account" for Teagram\'s ser
     type(hostField(), OWN);
     press('Create account');
     await vi.waitFor(() => expect(context.dependencies.startApp).toHaveBeenCalledOnce());
-    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBe('1');
+    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBe(OWN);
 
     openInAddressBar(chatLink());
 
@@ -4718,5 +4728,72 @@ describe('a change of server that fails unexpectedly', () => {
     openInAddressBar(chatLink('third.example'));
 
     await vi.waitFor(() => expect(console.error).toHaveBeenCalledWith('Could not open the link', failure));
+  });
+});
+
+describe('a link opened while the app loads, before the server it names is read', () => {
+  // the decoder never says which server a link names
+  async function stalled(saved: string) {
+    if(saved === OTHER) saveOther();
+    mocks.resolveServerProfile.mockImplementation(async(host: string) => profile(host));
+    vi.doMock('@helpers/refusedServerLink', async(importOriginal) => {
+      const actual = await importOriginal<typeof import('@helpers/refusedServerLink')>();
+      return {...actual, readLinkHost: () => new Promise<string>(() => {})};
+    });
+    const context = await setup();
+    vi.doUnmock('@helpers/refusedServerLink');
+    const mount = later<void>();
+    const app = appCard(context.dependencies);
+    const load = context.dependencies.startApp.getMockImplementation();
+    context.dependencies.startApp.mockImplementation(async() => {
+      await mount.promise;
+      await load();
+    });
+    const probe = later<boolean>();
+    if(saved === OTHER) {
+      // "Next" is there once the first check has failed and the host is typed again
+      context.dependencies.probeWebSocket.mockResolvedValueOnce(false).mockReturnValue(probe.promise);
+      await context.card.saved(OTHER, 0, OTHER);
+      type(hostField(), OTHER);
+    } else {
+      context.dependencies.probeWebSocket.mockReturnValue(probe.promise);
+      void context.card.own(OWN);
+      await vi.waitFor(() => expect(context.dependencies.probeWebSocket).toHaveBeenCalled());
+    }
+    type(username(), 'Alice_123');
+    press('Next');
+    probe.resolve(true);
+    await vi.waitFor(() => expect(context.dependencies.startApp).toHaveBeenCalledOnce());
+    return {...context, app, mount: () => mount.resolve()};
+  }
+
+  type Stalled = Awaited<ReturnType<typeof stalled>>;
+  const intercepted = (hash: string) => () => {
+    (location as any).hash = hash;
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  };
+
+  it.each<[string, string, (context: Stalled) => void]>([
+    ['a chat link naming another server', OWN, () => openInAddressBar(chatLink('third.example'))],
+    ['a chat link naming this one', OWN, () => openInAddressBar(chatLink(OWN))],
+    ['a chat link the app intercepts', OWN, intercepted(chatLink('third.example'))],
+    ['an invite naming another server', OWN, ({capture}) => capture.capturePrivateUsernameInviteFragment(inviteLink('third.example'))],
+    ['an invite of the saved server\'s own', OTHER, ({capture}) => capture.capturePrivateUsernameInviteFragment(inviteLink(OTHER))]
+  ])('sends no name once %s is opened', async(_name, saved, open) => {
+    const context = await stalled(saved);
+
+    open(context);
+    context.mount();
+
+    await vi.waitFor(() => expect(context.app.field.value).toBe('Alice_123'));
+    expect(context.app.sent).not.toHaveBeenCalled();
+  });
+
+  it('sends the name when no link is opened', async() => {
+    const context = await stalled(OWN);
+
+    context.mount();
+
+    await vi.waitFor(() => expect(context.app.sent).toHaveBeenCalledWith('Alice_123'));
   });
 });

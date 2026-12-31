@@ -202,7 +202,7 @@ import {createBootSignInCard} from '@/pages/bootSignInCard';
 const captureV1InviteSecret = () => {
   capturePrivateUsernameInviteSecretFromFragment();
 };
-import {encodeFragmentLink} from '@/tests/helpers/fragmentLink';
+import {chatLink, encodeFragmentLink} from '@/tests/helpers/fragmentLink';
 import {
   SERVER_CHOICE_KEY,
   SERVER_LOGIN_USERNAME_KEY,
@@ -1399,7 +1399,7 @@ describe('private username sign-in card', () => {
   it('says that a link was refused on a "Create account" form that opens by itself', async() => {
     mocks.getAppConfig.mockResolvedValue(OPEN_WITH_LIMITS);
     sessionStorage.setItem('teagram.server-link-refused.v1', JSON.stringify({key: 'Teagram.Server.LinkRefused', host: 'demo.teagram.io'}));
-    sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
+    sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, 'second-server.example');
     setServerSelectionAction(serverAction('second-server.example'));
 
     mount();
@@ -1471,7 +1471,7 @@ describe('private username sign-in card', () => {
   });
 
   it('opens account creation when "Create account" chose the server, with the typed username', async() => {
-    sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
+    sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, 'second-server.example');
     sessionStorage.setItem(SERVER_USERNAME_DRAFT_KEY, JSON.stringify({host: 'second-server.example', username: USERNAME}));
     setServerSelectionAction(serverAction('second-server.example'));
     mocks.getAppConfig.mockResolvedValue({registration_mode: 'open'});
@@ -1481,6 +1481,20 @@ describe('private username sign-in card', () => {
     await vi.waitFor(() => expect(document.querySelector('input[aria-label="Display name"]')).toBeTruthy());
     expect(input.value).toBe(USERNAME);
     expect(mocks.invokeApi).not.toHaveBeenCalled();
+  });
+
+  // another tab saved its server while the field was open, so the reload came up on that one
+  it('drops a "Create account" pressed for another server, and restores the guest', async() => {
+    sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, 'chat.example');
+    setServerSelectionAction(serverAction('second-server.example'));
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'open'});
+
+    mount();
+
+    await vi.waitFor(() => expect(button('Create account')).toBeTruthy());
+    expect(mocks.reauthenticateGuest).toHaveBeenCalledOnce();
+    expect(document.querySelector('input[aria-label="Display name"]')).toBeNull();
+    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBeNull();
   });
 
   it.each([undefined, false, 'true', 1, null])('hides guest creation unless validated discovery is literal true (%s)', async(guestSignUp) => {
@@ -1843,6 +1857,116 @@ describe('private username sign-in card', () => {
       unsubscribe();
       expect(told).not.toHaveBeenCalled();
       expect(takePrivateUsernameV1InviteFragment()).toBe(invite());
+    });
+  });
+
+  describe('a chat link opened while an invite is pending', () => {
+    const secret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
+    const invite = () => encodeFragmentLink({type: 5, secret: Uint8Array.from({length: 32}, (_, index) => index)});
+    const inviteField = () => document.querySelector<HTMLInputElement>('input[aria-label="Invite link or code"]');
+    const formOpen = () => !!document.querySelector('input[aria-label="Display name"]');
+    let url: string;
+
+    beforeEach(() => {
+      url = `${location.pathname}${location.search}`;
+      vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', 'default');
+    });
+
+    afterEach(() => {
+      history.replaceState(history.state, '', url);
+    });
+
+    // what a navigation the app intercepts fires, or one it does not
+    function openChatLink(event: Event = new PopStateEvent('popstate')) {
+      history.replaceState(history.state, '', `${url}${chatLink()}`);
+      window.dispatchEvent(event);
+    }
+
+    function deferred<T>() {
+      let resolve: (value: T) => void;
+      const promise = new Promise<T>((_resolve) => resolve = _resolve);
+      return {promise, resolve};
+    }
+
+    const links = {decodeV1InviteSecret: () => secret};
+
+    async function expectNoInvite() {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(formOpen()).toBe(false);
+      await vi.waitFor(() => expect(button('Create account')).toBeTruthy());
+      button('Create account').click();
+      await vi.waitFor(() => expect(inviteField()).toBeTruthy());
+      expect(inviteField().value).toBe('');
+    }
+
+    it.each([
+      ['a navigation the app intercepts', () => new PopStateEvent('popstate') as Event],
+      ['a change of the address', () => new HashChangeEvent('hashchange') as Event]
+    ])('drops one whose decoder is still loading, on %s', async(_name, event) => {
+      const decoder = deferred<typeof links>();
+      mocks.loadFragmentLinks.mockReturnValueOnce(decoder.promise);
+      mocks.getAppConfig.mockResolvedValue({registration_mode: 'invite'});
+      mount();
+      await vi.waitFor(() => expect(button('Create account')).toBeTruthy());
+      restorePrivateUsernameV1InviteFragment(invite());
+      await vi.waitFor(() => expect(mocks.loadFragmentLinks).toHaveBeenCalled());
+
+      openChatLink(event());
+      decoder.resolve(links);
+
+      await expectNoInvite();
+    });
+
+    it.each([
+      ['an invite link', () => { restorePrivateUsernameV1InviteFragment(invite()); }],
+      ['a bare invite code', () => {
+        history.replaceState(history.state, '', `${url}#${secret}`);
+        captureV1InviteSecret();
+      }]
+    ])('drops %s that waits for the sign-in settings', async(_name, open) => {
+      const config = deferred<{registration_mode: string}>();
+      mocks.getAppConfig.mockReturnValue(config.promise);
+      mocks.decodeV1InviteSecret.mockReturnValue(secret);
+      open();
+      mount();
+      await flushAuthFlow();
+
+      openChatLink();
+      config.resolve({registration_mode: 'invite'});
+
+      await expectNoInvite();
+    });
+
+    it('does not read a failed one again on "Next"', async() => {
+      mocks.loadFragmentLinks.mockRejectedValueOnce(new TypeError('chunk'));
+      mocks.getAppConfig.mockResolvedValue({registration_mode: 'invite'});
+      mocks.invokeApi.mockResolvedValue(SENT_CODE);
+      restorePrivateUsernameV1InviteFragment(invite());
+      const input = mount();
+      await vi.waitFor(() => expect(button('Create account')).toBeTruthy());
+
+      openChatLink();
+      input.value = USERNAME;
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+      button('Next').click();
+
+      await vi.waitFor(() => expect(mocks.invokeApi).toHaveBeenCalled());
+      expect(mocks.loadFragmentLinks).toHaveBeenCalledOnce();
+      expect(formOpen()).toBe(false);
+    });
+
+    it('keeps the form an invite has already opened', async() => {
+      mocks.getAppConfig.mockResolvedValue({registration_mode: 'invite'});
+      mocks.decodeV1InviteSecret.mockReturnValue(secret);
+      restorePrivateUsernameV1InviteFragment(invite());
+      mount();
+      await vi.waitFor(() => expect(inviteField()?.value).toBe(secret));
+
+      openChatLink();
+      await flushAuthFlow();
+
+      expect(formOpen()).toBe(true);
+      expect(inviteField().value).toBe(secret);
     });
   });
 

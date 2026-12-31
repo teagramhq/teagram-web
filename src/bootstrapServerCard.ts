@@ -484,7 +484,18 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     whenRead(location.hash, forTeagram);
   }
 
-  subscribeToCapturedPrivateUsernameInviteFragment((fragment) => whenRead(fragment, (held) => linkOpened(true, held)));
+  // A link opened just now is the latest action: what waits to be sent is taken back before the link is
+  // read, as the app's form may mount, and send it, while that still goes on
+  function readOpenedLink() {
+    if(!location.hash.startsWith('#~')) return;
+    cancelPressed();
+    readAddressLink();
+  }
+
+  subscribeToCapturedPrivateUsernameInviteFragment((fragment) => {
+    cancelPressed();
+    whenRead(fragment, (held) => linkOpened(true, held));
+  });
   // a navigation fires `popstate` and then `hashchange`, one the app intercepts only the first
   let popped: string;
   window.addEventListener('popstate', () => {
@@ -498,12 +509,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       return;
     }
     popped = location.hash;
-    readAddressLink();
+    readOpenedLink();
   });
   window.addEventListener('hashchange', () => {
     const read = popped === location.hash;
     popped = undefined;
-    if(!read) readAddressLink();
+    if(!read) readOpenedLink();
   });
 
   // What no handler took: a link opened while the card's chunk or its strings loaded. One for
@@ -822,7 +833,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         await reloadOnceHandedOver((unedited) => {
           if(!(submit && unedited ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username)) return false;
           try {
-            if(register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
+            if(register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, host);
             sessionStorage.setItem(SERVER_READY_KEY, host);
           } catch(error) {
             console.error('Could not prepare the reload', error);
@@ -834,7 +845,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         return;
       }
 
-      if(register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
+      if(register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, host);
       connected = true;
       view.handOver(() => submit, () => showLoadFailure(host, () => submit));
       await startApp(host, profile.id, profile.server, () => submit);
@@ -1003,7 +1014,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
             if(!(unedited ? keepUsername(host, pressed) : storeUsernameDraft(host, view.username))) return false;
             // the session is written first: storage that refuses it leaves the saved choice as it was
             sessionStorage.setItem(SERVER_READY_KEY, host);
-            if(unedited && pressed.register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
+            if(unedited && pressed.register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, host);
             return true;
           });
           if(!attempt.current() || followed) {
@@ -1155,7 +1166,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         !controlledByAnotherServer(profile.id)) {
         try {
           storeSavedServerTarget(server);
-          if(pressed.register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
+          if(pressed.register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, host);
         } catch(error) {
           console.error('Could not save server choice', error);
           fail('Teagram.Server.SaveFailed', true);
@@ -1211,7 +1222,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         return;
       }
       try {
-        if(register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
+        if(register) sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, saved);
         sessionStorage.setItem(SERVER_READY_KEY, saved);
         sessionStorage.setItem(SERVER_RESTORE_FOCUS_KEY, '1');
       } catch(error) {

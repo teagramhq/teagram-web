@@ -45,6 +45,7 @@ import {
 import type {PrivateUsernameRegistration, PrivateUsernameRegistrationMode} from '@/pages/privateUsernameAuth';
 import {markPrivateUsernameLogin} from '@/pages/privateUsernameLoginState';
 import {
+  isPrivateUsernameV1InviteFragment,
   takePrivateUsernameV1InviteFragment,
   subscribeToPrivateUsernameV1InviteFragment,
   takePrivateUsernameInviteSecretFromFragment
@@ -89,7 +90,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
   let pendingV1InviteFragment = takePrivateUsernameV1InviteFragment();
   const [v1InviteSecretFromLink, setV1InviteSecretFromLink] = createSignal<InviteSecret>();
   const [v1InviteHostFromLink, setV1InviteHostFromLink] = createSignal<string>();
-  const legacyInviteSecretFromLink = takePrivateUsernameInviteSecretFromFragment();
+  let legacyInviteSecretFromLink = takePrivateUsernameInviteSecretFromFragment();
   const inviteSecretFromLink = () => v1InviteSecretFromLink() || legacyInviteSecretFromLink;
   const turnstile = useTurnstileChallenge();
   const guestSignUpAvailable = isActiveGuestSignUpEnabled();
@@ -154,10 +155,13 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
   usernameInput.spellcheck = false;
   const pendingServerLoginUsername = server ? takeUsernameToSubmit(server.host) : '';
   const serverUsernameDraft = server ? takeUsernameDraft(server.host) : '';
+  // "Create account" was pressed for the server it is stored with. On another one, say after another tab
+  // saved its own before the reload, it is dropped
   let resumeRegistration = false;
   try {
-    resumeRegistration = window.sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY) === '1';
-    if(resumeRegistration) window.sessionStorage.removeItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
+    const pressedFor = window.sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
+    if(pressedFor !== null) window.sessionStorage.removeItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
+    resumeRegistration = !!server && pressedFor === server.host;
   } catch{}
   const resumeServerLogin = !!pendingServerLoginUsername;
   if(pendingServerLoginUsername || serverUsernameDraft) {
@@ -916,6 +920,15 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
     }
   }
 
+  // the mode the card is in once no invite is being read
+  function applyRegistrationMode() {
+    if(!registrationConfigLoaded) return;
+    const effectiveMode = getEffectiveRegistrationMode();
+    setRegistrationMode(effectiveMode);
+    if(effectiveMode === 'invite') restoreRetainedV1InviteSecret();
+    if(resumeRegistration && configuredRegistrationMode === 'closed') showError('registrationClosed');
+  }
+
   async function loadV1InviteFragment(fragment: string) {
     const request = ++v1InviteDecodeRequest;
     v1InviteLoadPending = true;
@@ -964,12 +977,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
     } finally {
       if(request === v1InviteDecodeRequest) {
         v1InviteLoadPending = false;
-        if(registrationConfigLoaded) {
-          const effectiveMode = getEffectiveRegistrationMode();
-          setRegistrationMode(effectiveMode);
-          if(effectiveMode === 'invite') restoreRetainedV1InviteSecret();
-          if(resumeRegistration && configuredRegistrationMode === 'closed') showError('registrationClosed');
-        }
+        applyRegistrationMode();
       }
     }
   }
@@ -981,6 +989,31 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
   });
   onCleanup(unsubscribeV1Invite);
   if(pendingV1InviteFragment) v1InviteLoadPromise = loadV1InviteFragment(pendingV1InviteFragment);
+
+  // A chat link opened after an invite is the latest action: an invite still being read, kept to be read
+  // again, or waiting for the sign-in settings is over. One that has opened "Create account" stays
+  function dropPendingInvite() {
+    if(!location.hash.startsWith('#~') || isPrivateUsernameV1InviteFragment(location.hash)) return;
+    if(!registrationConfigLoaded) {
+      legacyInviteSecretFromLink = undefined;
+      setV1InviteSecretFromLink(undefined);
+      setV1InviteHostFromLink(undefined);
+      inviteSecretField.setValueSilently('');
+    }
+    if(!pendingV1InviteFragment) return;
+    ++v1InviteDecodeRequest;
+    pendingV1InviteFragment = undefined;
+    v1InviteLoadPending = v1InviteLoadFailed = false;
+    applyRegistrationMode();
+  }
+
+  // a navigation the app intercepts has no `hashchange`
+  window.addEventListener('popstate', dropPendingInvite);
+  window.addEventListener('hashchange', dropPendingInvite);
+  onCleanup(() => {
+    window.removeEventListener('popstate', dropPendingInvite);
+    window.removeEventListener('hashchange', dropPendingInvite);
+  });
 
   function returnToSignIn() {
     if(pendingPasswordUser()) return;
