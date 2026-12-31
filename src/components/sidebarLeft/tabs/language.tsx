@@ -1,8 +1,8 @@
 import {createMemo, createSignal, For, onMount, Show} from 'solid-js';
-import {getWebLanguages, isAnyTranslationOn, isChatTranslationOn, isTranslationOn, loadMissingAppConfig} from '@lib/languageScreen';
+import {getWebLanguages, isAnyTranslationOn, isAppConfigKept, isChatTranslationOn, isTranslationOn, loadMissingAppConfig} from '@lib/languageScreen';
 import {randomLong} from '@helpers/random';
 import {LangPackLanguage} from '@layer';
-import I18n, {i18n, join} from '@lib/langPack';
+import I18n, {i18n, join, LangPackKey} from '@lib/langPack';
 import {pickLanguage} from '@components/chat/translation';
 import CheckboxFieldTsx from '@components/checkboxFieldTsx';
 import RadioFieldTsx from '@components/radioFieldTsx';
@@ -15,6 +15,37 @@ import {useAppSettings} from '@stores/appSettings';
 import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import {usePromiseCollector} from '@components/solidJsTabs/promiseCollector';
 import styles from '@components/sidebarLeft/tabs/inviteFriends.module.scss';
+
+type Failure = {message: Node | string, retry: Node | string};
+
+// * worded as they are shown: a cached language pack can be older than these strings
+const wordFailure = async(key: LangPackKey, english: string): Promise<Failure> => {
+  const [message, retry] = await Promise.all([wordString(key), wordString('Teagram.Server.TryAgain')]);
+  return {message: message ?? english, retry: retry ?? 'Try again'};
+};
+
+/** What stands for a part of the screen while it is asked for, or after that failed */
+const LoadState = (props: {loading: boolean, failure: Failure, onRetry: () => void}) => (
+  <>
+  <Show when={props.loading}>
+    <Section>
+      <div class={styles.loading} role="status" aria-label={i18n('Loading').textContent}>
+        <PreloaderTsx />
+      </div>
+    </Section>
+  </Show>
+  <Show when={props.failure} keyed>{(words) => (
+    <Section>
+      <div class={styles.failed} role="status">
+        <div>{words.message}</div>
+        <Button primaryTransparent class={styles.retryButton} onClick={() => props.onRetry()}>
+          {words.retry}
+        </Button>
+      </div>
+    </Section>
+  )}</Show>
+  </>
+);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Section 1 — translation toggles + "Do not translate" picker
@@ -79,6 +110,37 @@ const TranslateSection = () => {
   );
 };
 
+// * without a kept config it is unknown which translation switches the server has. They are asked for
+// * apart from the list, which does not depend on them
+const TranslationSettings = () => {
+  const promiseCollector = usePromiseCollector();
+  const [loading, setLoading] = createSignal(true);
+  const [failure, setFailure] = createSignal<Failure>();
+
+  const load = async() => {
+    setLoading(true);
+    setFailure();
+    try {
+      await loadMissingAppConfig();
+    } catch(err) {
+      console.error('the translation settings could not be loaded', err);
+      setFailure(await wordFailure('Teagram.Language.TranslationFailed', 'Couldn\'t load the translation settings.'));
+    }
+    setLoading(false);
+  };
+
+  promiseCollector.collect(load());
+
+  return (
+    <>
+    <LoadState loading={loading()} failure={!isAppConfigKept() && failure()} onRetry={load} />
+    <Show when={isAnyTranslationOn()}>
+      <TranslateSection />
+    </Show>
+    </>
+  );
+};
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Section 2 — language radio list. The fetch is collected into the tab's
 // promise collector so opening waits for the list (avoids showing an empty
@@ -92,8 +154,7 @@ const LanguageListSection = () => {
   const [selectedLanguage, setSelectedLanguage] = createSignal<string>();
   const radioName = randomLong();
   const [loading, setLoading] = createSignal(true);
-  // * worded as they are shown: a cached language pack can be older than these strings
-  const [failure, setFailure] = createSignal<{message: Node | string, retry: Node | string}>();
+  const [failure, setFailure] = createSignal<Failure>();
   const [unavailable, setUnavailable] = createSignal<Node | string>();
   let webLangCodes: string[] = [];
 
@@ -102,15 +163,9 @@ const LanguageListSection = () => {
     setFailure();
     let langs1: LangPackLanguage[];
     try {
-      // * without a config it is unknown which translation switches the server has: a failure to load
-      [langs1] = await Promise.all([getWebLanguages(), loadMissingAppConfig()]);
-    } catch(err) {
-      console.error('the Language screen could not be loaded', err);
-      const [message, retry] = await Promise.all([
-        wordString('Teagram.Language.ListFailed'),
-        wordString('Teagram.Server.TryAgain')
-      ]);
-      setFailure({message: message ?? 'Couldn\'t load the languages.', retry: retry ?? 'Try again'});
+      langs1 = await getWebLanguages();
+    } catch{
+      setFailure(await wordFailure('Teagram.Language.ListFailed', 'Couldn\'t load the languages.'));
       setLoading(false);
       return;
     }
@@ -146,24 +201,8 @@ const LanguageListSection = () => {
 
   return (
     <>
-    <Show when={loading()}>
-      <Section>
-        <div class={styles.loading} role="status" aria-label={i18n('Loading').textContent}>
-          <PreloaderTsx />
-        </div>
-      </Section>
-    </Show>
-    <Show when={failure()} keyed>{(words) => (
-      <Section>
-        <div class={styles.failed} role="status">
-          <div>{words.message}</div>
-          <Button primaryTransparent class={styles.retryButton} onClick={() => void loadLanguages()}>
-            {words.retry}
-          </Button>
-        </div>
-      </Section>
-    )}</Show>
-    <Show when={!isAnyTranslationOn() && unavailable()}>
+    <LoadState loading={loading()} failure={failure()} onRetry={loadLanguages} />
+    <Show when={isAppConfigKept() && !isAnyTranslationOn() && unavailable()}>
       <Section>
         <div class={styles.empty} role="status">{unavailable()}</div>
       </Section>
@@ -211,9 +250,7 @@ const Language = () => {
 
   return (
     <>
-      <Show when={isAnyTranslationOn()}>
-        <TranslateSection />
-      </Show>
+      <TranslationSettings />
       <LanguageListSection />
     </>
   );

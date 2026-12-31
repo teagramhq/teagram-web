@@ -4901,6 +4901,7 @@ const lang = {
   'Teagram.Server.WebSocketFailed': 'Could not connect to this server from Teagram Web. Your server administrator can allow %s in TG_WEBSOCKET_ALLOWED_ORIGINS.',
   'Teagram.Server.FeatureUnavailable': 'This feature isn\'t available on this server.',
   'Teagram.Language.ListFailed': 'Couldn\'t load the languages.',
+  'Teagram.Language.TranslationFailed': 'Couldn\'t load the translation settings.',
   'Teagram.AddAccount.LimitReached': 'You have reached the limit of **3** connected accounts.',
   'Teagram.Server.UsernameReadOnlyHelp': 'Changing your username isn\'t available on this server.',
   'Teagram.Server.SaveFailed': 'Could not save this server in this browser. Allow site data for this site, then try again.',

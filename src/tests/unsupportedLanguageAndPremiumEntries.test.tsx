@@ -175,10 +175,13 @@ it.each([
   expect(titles(container)).toEqual(expected);
 });
 
-it('the Language screen offers a retry while it is unknown whether the server translates', async() => {
+it.each([
+  ['with a language', [english], ['English']],
+  ['with no language', [], []]
+])('the Language screen keeps its list and offers a retry for the switches while the config cannot be loaded, %s', async(_, languages, listed) => {
   const [appConfig, setAppConfig] = createStore<Record<string, string>>({});
   mocks.state.appConfig = appConfig;
-  mocks.state.languages = [english];
+  mocks.state.languages = languages;
   const getAppConfig = vi.fn()
   .mockRejectedValueOnce({type: 'INTERNAL'})
   .mockImplementation(async() => setAppConfig({translations_manual_enabled: 'enabled'}));
@@ -189,13 +192,16 @@ it('the Language screen offers a retry while it is unknown whether the server tr
     const container = await show(() => <Language />);
 
     await vi.waitFor(() => expect(retryButton(container)).toBeDefined());
-    expect(titles(container)).toEqual([]);
+    expect(container.textContent).toContain('Couldn\'t load the translation settings.');
+    expect(container.textContent).not.toContain('load the languages');
     expect(container.textContent).not.toContain('available on this server');
+    expect(titles(container)).toEqual(listed);
 
     retryButton(container).click();
 
-    await vi.waitFor(() => expect(titles(container)).toEqual(['ShowTranslateButton', 'DoNotTranslate', 'English']));
+    await vi.waitFor(() => expect(titles(container)).toEqual(['ShowTranslateButton', 'DoNotTranslate', ...listed]));
     expect(retryButton(container)).toBeUndefined();
+    expect(container.textContent).not.toContain('translation settings');
   } finally {
     delete mocks.managers.apiManager;
   }

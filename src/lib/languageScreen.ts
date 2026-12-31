@@ -58,7 +58,7 @@ export const isTranslationControlMissing = (key: string, appConfig = useAppConfi
 };
 
 // * the store is empty until a config has been kept: nothing is known about translation till then
-const isAppConfigKept = () => !!Object.keys(useAppConfig() ?? {}).length;
+export const isAppConfigKept = () => !!Object.keys(useAppConfig() ?? {}).length;
 
 /** Asks for the app config where none is kept, so that the screen can report a failure */
 export const loadMissingAppConfig = async() => {
