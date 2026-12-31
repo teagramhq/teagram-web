@@ -14218,14 +14218,22 @@ export class AppMessagesManager extends AppManager {
     return historyResult;
   }
 
-  // * for a caller whose own request has run out of patience with the ones under way for a chat. An
-  // * upgraded group's older messages are read from the group it was
-  public forgetPendingHistory(peerId: PeerId) {
+  // * for a caller opening a message, which must not wait on the reads of an earlier try: those of its
+  // * page, of the newest page (read for a last message) and of an album cut by the page's edge. An
+  // * upgraded group's older messages are read from the group it was. Other reads stay shared
+  public forgetPendingHistory(peerId: PeerId, mid: number, threadId?: number) {
     const peers = [peerId, this.getMigration(peerId)?.prev].filter(Boolean)
     .map((peerId) => JSON.stringify(this.appPeersManager.getInputPeerById(peerId)));
-    const ofChat = (params: {peer?: InputPeer}) => peers.includes(JSON.stringify(params.peer));
-    this.apiManager.forgetSingleProcess('messages.getHistory', ofChat);
-    this.apiManager.forgetSingleProcess('messages.getReplies', ofChat);
+    const offsetIds = [0, getServerMessageId(mid)];
+    const topicId = threadId ? getServerMessageId(threadId) : undefined;
+    const isAlbumRest = ({limit, add_offset}: MessagesGetHistory) =>
+      limit === (MESSAGES_ALBUM_MAX_SIZE + 1) * 2 && add_offset === -(MESSAGES_ALBUM_MAX_SIZE + 1);
+    const ofTarget = (params: MessagesGetHistory & {msg_id?: number}) =>
+      peers.includes(JSON.stringify(params.peer)) &&
+      params.msg_id === topicId &&
+      (offsetIds.includes(params.offset_id) || isAlbumRest(params));
+    this.apiManager.forgetSingleProcess('messages.getHistory', ofTarget);
+    this.apiManager.forgetSingleProcess('messages.getReplies', ofTarget);
   }
 
   public requestHistory(

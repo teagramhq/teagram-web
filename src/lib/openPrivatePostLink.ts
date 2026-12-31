@@ -292,7 +292,7 @@ export async function openPrivatePostLinkOrThrow(link: InternalLink.InternalLink
       opening.peerId = to.peerId;
       opening.threadId = to.threadId;
       // * the chat's render asks for its own history, which must not join a request of an earlier try
-      void managers.appMessagesManager.forgetPendingHistory(to.peerId);
+      void managers.appMessagesManager.forgetPendingHistory(to.peerId, options.lastMsgId, to.threadId);
       return false;
     };
     const target = {...options, waitForRender: true, quiet: true, dropped};

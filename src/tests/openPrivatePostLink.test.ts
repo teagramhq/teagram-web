@@ -3,6 +3,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {ApiManager} from '@appManagers/apiManager';
 import {AppChatsManager} from '@appManagers/appChatsManager';
 import {AppMessagesManager} from '@appManagers/appMessagesManager';
+import getServerMessageId from '@appManagers/utils/messageId/getServerMessageId';
 import DialogsStorage from '@lib/storages/dialogs';
 import {PerformanceRpcTrace} from '@appManagers/performanceTrace';
 
@@ -115,7 +116,14 @@ function setUpManagers() {
       getMessageByPeer: vi.fn(async(_peerId: number, mid: number) => held.has(mid) ? {mid} : undefined),
       requestHistory: vi.fn((options: any, overwrite?: boolean) => {
         const method = options.threadId ? 'messages.getReplies' : 'messages.getHistory';
-        return single(method, {...options, peer: inputPeer(options.peerId)}, overwrite).then(save);
+        // * named as they go on the wire
+        return single(method, {
+          ...options,
+          peer: inputPeer(options.peerId),
+          msg_id: options.threadId ? getServerMessageId(options.threadId) : undefined,
+          offset_id: getServerMessageId(options.offsetId) || 0,
+          add_offset: options.addOffset || 0
+        }, overwrite).then(save);
       }),
       forgetPendingHistory: vi.fn(AppMessagesManager.prototype.forgetPendingHistory.bind({
         apiManager,
@@ -1008,39 +1016,72 @@ describe('open private post links', () => {
     });
 
     const OTHER_PEER = (GROUP_ID + 2).toPeerId(true);
-    const read = (peerId: PeerId, threadId?: number) =>
-      mocks.managers.appMessagesManager.requestHistory({peerId, threadId, offsetId: POST_MID, limit: 50});
-
-    it.each([
-      ['history', 'messages.getHistory', undefined],
-      ['replies', 'messages.getReplies', OFFSET + 9]
-    ])('leaves the %s of another chat that is under way to be shared', async(_, method, threadId) => {
-      server[method] = (params) => params.peerId === OTHER_PEER ? cut() : Promise.resolve({});
-      read(OTHER_PEER, threadId);
+    const TOPIC = OFFSET + 9;
+    const OTHER_TOPIC = OFFSET + 11;
+    type Read = {threadId?: number, offsetId?: number, addOffset?: number, limit?: number};
+    // * a read of another caller's, told apart from the opening's own by its size
+    const read = (peerId: PeerId, options?: Read) =>
+      mocks.managers.appMessagesManager.requestHistory({peerId, offsetId: POST_MID, limit: 30, ...options});
+    const sent = (limit = 30) => wire.mock.calls.filter(([, params]) => params.limit === limit).length;
+    // * one that is under way when the link is clicked, and is wanted again while the post opens
+    const readAroundTheClick = async(peerId: PeerId, options?: Read, open = click) => {
+      const limit = options?.limit ?? 30;
+      const hangs = (params: any) => params.limit === limit ? cut() : Promise.resolve({});
+      server['messages.getHistory'] = server['messages.getReplies'] = hangs;
+      read(peerId, options);
       await wait();
 
-      click();
+      open();
       await wait(1000);
-      read(OTHER_PEER, threadId);
+      read(peerId, options);
       await wait();
+    };
 
-      expect(wire.mock.calls.filter(([name, params]) => name === method && params.peerId === OTHER_PEER)).toHaveLength(1);
+    it.each<[string, PeerId, Read]>([
+      ['the history of another chat', OTHER_PEER, {}],
+      ['the replies of another chat', OTHER_PEER, {threadId: TOPIC}],
+      ['the replies of a topic of the same chat', PEER_ID, {threadId: OTHER_TOPIC}],
+      ['another page of the same chat', PEER_ID, {offsetId: OFFSET + 900}]
+    ])('leaves %s that is under way to be shared', async(_, peerId, options) => {
+      await readAroundTheClick(peerId, options);
+
+      expect(sent()).toBe(1);
       expect(toasts()).toEqual([]);
     });
 
+    it.each<[string, Read]>([
+      ['the page around the post', {}],
+      ['the newest page, which is read for a post that is the last one', {offsetId: 0}],
+      ['the rest of an album at the edge of the page', {offsetId: OFFSET + 40, addOffset: -11, limit: 22}]
+    ])('asks anew for %s', async(_, options) => {
+      await readAroundTheClick(PEER_ID, options);
+
+      expect(sent(options.limit)).toBe(2);
+    });
+
+    it.each<[string, number, number]>([
+      ['asks anew for the replies of the topic of the post', TOPIC, 2],
+      ['leaves the replies of another topic to be shared by a topic link', OTHER_TOPIC, 1]
+    ])('%s', async(_, threadId, times) => {
+      mocks.appImManager.op = vi.fn(async(options: any) => {
+        const peerId = options.peer.id.toPeerId(true);
+        if(options.dropped({peerId, threadId: TOPIC})) return;
+        mocks.appImManager.chat.peerId = peerId;
+        await mocks.managers.appMessagesManager.requestHistory({peerId, threadId: TOPIC, offsetId: POST_MID, limit: 50});
+      });
+
+      await readAroundTheClick(PEER_ID, {threadId}, () => openPrivatePostLink({...link, thread: '9'}));
+
+      expect(sent()).toBe(times);
+    });
+
     it('asks anew for the older messages of an upgraded group too', async() => {
-      const previous = (GROUP_ID + 3).toPeerId(false);
+      const previous = (GROUP_ID + 3).toPeerId(true);
       upgradedFrom[PEER_ID] = previous;
-      server['messages.getHistory'] = (params) => params.peerId === previous ? cut() : Promise.resolve({});
-      read(previous);
-      await wait();
 
-      click();
-      await wait(1000);
-      read(previous);
-      await wait();
+      await readAroundTheClick(previous, {offsetId: 0});
 
-      expect(wire.mock.calls.filter(([, params]) => params.peerId === previous)).toHaveLength(2);
+      expect(sent()).toBe(2);
     });
 
     // * an upgraded group's older messages are read from the group it was, which may refuse
