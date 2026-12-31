@@ -168,33 +168,52 @@ test.describe('switching accounts over open screens', () => {
     const accounts = await page.evaluate(() => (window as any).AccountController.getTotalAccounts());
     test.skip(accounts < 2, 'the preview has one account - start it with TWEB_SECOND_SEED');
 
+    // * asked of the server itself: what the client keeps of its own writes names the sounds differently
+    const invoke = (method: string, params: object) => page.evaluate(([method, params]) => {
+      return (window as any).createProxiedManagersForAccount(1).apiManager.invokeApi(method, params);
+    }, [method, params] as const);
+    const read = (peer: string) => invoke('account.getNotifySettings', {peer: {_: peer}});
+    // * the server takes `sound` and answers `other_sound`: written back as read, a silenced sound is lost
+    const write = (peer: string, {other_sound, stories_other_sound, ...settings}: any) => invoke('account.updateNotifySettings', {
+      peer: {_: peer},
+      settings: {...settings, _: 'inputPeerNotifySettings', sound: other_sound, stories_sound: stories_other_sound}
+    });
+
     // * private chats, groups and channels: the tab may save any of the three as it closes
     const peers = ['inputNotifyUsers', 'inputNotifyChats', 'inputNotifyBroadcasts'];
-    const read = (peer: string) => page.evaluate((peer) => (window as any).createProxiedManagersForAccount(1).appNotificationsManager.getNotifySettings({_: peer}), peer);
-    const before = await Promise.all(peers.map(read));
-    const shown = !!before[0].show_previews;
+    const original = await Promise.all(peers.map(read));
     try {
-      // * a collapsed sidebar opens Settings in a popup of its own, whose tabs close after it
-      await page.evaluate(() => document.getElementById('column-left').classList.add('is-collapsed'));
-      await page.locator('#column-left .sidebar-tools-button').click();
-      await page.locator('.btn-menu-item', {hasText: 'Settings'}).first().click();
-      await expect(page.locator('.popup:has(.sidebar-slider)')).toBeVisible();
-      await page.locator('.row', {hasText: 'Notifications and Sounds'}).first().click();
-      // * the first is the one of private chats: the tab saves what was changed as it closes
-      const preview = page.locator('.popup .row', {hasText: 'Message Preview'}).first();
-      await expect(preview.locator('input')).toBeChecked({checked: shown});
-      await preview.click();
-
-      await page.evaluate(() => (window as any).switchAccount(2));
+      await write(peers[0], {...original[0], other_sound: {_: 'notificationSoundNone'}});
+      await page.goto('/?account=1');
       await waitForChatList(page);
-      await expect.poll(async() => !!(await read('inputNotifyUsers')).show_previews, {timeout: 10_000}).toBe(!shown);
-      expect([...new Set(await readManagerCalls(page, 'appNotificationsManager.updateNotifySettings'))]).toEqual([1]);
+      const before = await Promise.all(peers.map(read));
+      const shown = !!before[0].show_previews;
+
+      try {
+        // * a collapsed sidebar opens Settings in a popup of its own, whose tabs close after it
+        await page.evaluate(() => document.getElementById('column-left').classList.add('is-collapsed'));
+        await page.locator('#column-left .sidebar-tools-button').click();
+        await page.locator('.btn-menu-item', {hasText: 'Settings'}).first().click();
+        await expect(page.locator('.popup:has(.sidebar-slider)')).toBeVisible();
+        await page.locator('.row', {hasText: 'Notifications and Sounds'}).first().click();
+        // * the first is the one of private chats: the tab saves what was changed as it closes
+        const preview = page.locator('.popup .row', {hasText: 'Message Preview'}).first();
+        await expect(preview.locator('input')).toBeChecked({checked: shown});
+        await preview.click();
+
+        await page.evaluate(() => (window as any).switchAccount(2));
+        await waitForChatList(page);
+        await expect.poll(async() => !!(await read(peers[0])).show_previews, {timeout: 10_000}).toBe(!shown);
+        expect([...new Set(await readManagerCalls(page, 'appNotificationsManager.updateNotifySettings'))]).toEqual([1]);
+      } finally {
+        // * the account keeps its settings
+        await Promise.all(peers.map((peer, i) => write(peer, before[i])));
+      }
+
+      // * and what was silenced before the run is silent after it
+      expect((await read(peers[0])).other_sound?._).toBe('notificationSoundNone');
     } finally {
-      // * the account keeps its setting
-      await page.evaluate(({peers, before}) => {
-        const manager = (window as any).createProxiedManagersForAccount(1).appNotificationsManager;
-        return Promise.all(peers.map((peer, i) => manager.updateNotifySettings({_: peer}, {...before[i], _: 'inputPeerNotifySettings'})));
-      }, {peers, before});
+      await Promise.all(peers.map((peer, i) => write(peer, original[i])));
     }
   });
 

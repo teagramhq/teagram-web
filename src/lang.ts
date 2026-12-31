@@ -2627,7 +2627,7 @@ const lang = {
   'Disconnect': 'Disconnect',
   'TerminateAllWebSessions': 'Disconnect All Websites',
   'AreYouSureWebSessions': 'Are you sure you want to disconnect all websites where you logged in with Teagram?',
-  'ClearOtherWebSessionsHelp': 'You can log in on websites that support signing in with Teagram.',
+  'ClearOtherWebSessionsHelp': 'Websites connected to your account appear here.',
   'TerminateWebSessionInfo': 'Click to disconnect from your Teagram account.',
   'EnablePhotoSpoiler': 'Hide with spoiler',
   'DisablePhotoSpoiler': 'Remove spoiler',

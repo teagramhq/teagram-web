@@ -1,4 +1,5 @@
 import {readFileSync} from 'node:fs';
+import {parseSync, traverse} from '@babel/core';
 import lang from '@/lang';
 import langSign from '@/langSign';
 
@@ -229,6 +230,26 @@ function saysTelegram() {
   .map(([key]) => key);
 }
 
+// * the strings and template texts of a source that name Telegram, wherever in them the name stands
+function literalsNamingTelegram(source: string) {
+  const found: string[] = [];
+  const check = (text: string) => {
+    if(/\bTelegram\b/.test(text)) found.push(text);
+  };
+
+  const ast = parseSync(source, {
+    filename: 'source.ts',
+    babelrc: false,
+    configFile: false,
+    parserOpts: {plugins: ['typescript', 'decorators-legacy']}
+  });
+  traverse(ast, {
+    StringLiteral: ({node}) => check(node.value),
+    TemplateElement: ({node}) => check(node.value.cooked)
+  });
+  return found;
+}
+
 describe('the web app calls itself Teagram', () => {
   const allowed = Object.values(STILL_SAYS_TELEGRAM).flat();
 
@@ -247,6 +268,16 @@ describe('the web app calls itself Teagram', () => {
     'src/lib/appManagers/apiUpdatesManager.ts',
     'src/lib/appManagers/appMessagesManager.ts'
   ])('writes no Telegram name into a notification or message from %s', (path) => {
-    expect(readFileSync(path, 'utf8')).not.toMatch(/['"`*]Telegram\b/);
+    expect(literalsNamingTelegram(readFileSync(path, 'utf8'))).toEqual([]);
+  });
+
+  it('finds the name in the middle of a string or template, and not in code or comments', () => {
+    const source = [
+      '// Telegram in a comment',
+      'const view: TelegramWebView = TelegramWebView;',
+      'notify(\'New message on Telegram\', `from ${view} on Telegram today`);'
+    ].join('\n');
+
+    expect(literalsNamingTelegram(source)).toEqual(['New message on Telegram', ' on Telegram today']);
   });
 });
