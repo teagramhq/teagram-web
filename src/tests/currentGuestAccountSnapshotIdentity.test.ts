@@ -86,7 +86,7 @@ it('uses a confirmed login user id and rejects a changed account context', async
   await expect(isCurrentAccountGuest(123 as PeerId)).resolves.toBe(true);
 
   mocks.changeAccountWhileReading = true;
-  await expect(isCurrentAccountGuest(123 as PeerId)).resolves.toBe(false);
+  await expect(isCurrentAccountGuest(123 as PeerId)).rejects.toMatchObject({type: 'GUEST_CONTEXT_CHANGED'});
 });
 
 it('propagates server-lock failures when checking the current guest wipe generation', async() => {

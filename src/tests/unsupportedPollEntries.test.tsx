@@ -117,3 +117,14 @@ it('a mini app\'s menu reports nothing', () => {
   expect(texts).toContain('BotPrivacyPolicy');
   expect(texts).not.toContain('ReportChat');
 });
+
+it.each([
+  ['neither a policy URL nor a /privacy command', {}, false],
+  ['a policy URL', {privacy_policy_url: 'https://example.com/policy'}, true],
+  ['a /privacy command', {commands: [{_: 'botCommand', command: 'privacy', description: 'Policy'}]}, true]
+])('the menu of a mini app whose bot has %s offers Privacy Policy only if there is a policy', async(_, botInfo, offered) => {
+  const webApp = {webViewOptions: {botId: 5}, getBotInfo: async() => ({_: 'botInfo', pFlags: {}, ...botInfo})};
+  const item = WebApp.prototype.getMenuButtons.call(webApp as any).find((button) => button.text === 'BotPrivacyPolicy');
+
+  expect(await item.verify()).toBe(offered);
+});
