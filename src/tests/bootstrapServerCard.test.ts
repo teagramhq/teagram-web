@@ -1,5 +1,5 @@
 import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
-import {OwnServerKeyError, OwnServerKeyListError, SERVER_CHOICE_KEY, ACTIVE_SERVER_ID_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_LOGIN_USERNAME_KEY, SERVER_READY_KEY} from '@config/serverSelection';
+import {OwnServerKeyError, OwnServerKeyListError, ServerUnreachableError, SERVER_CHOICE_KEY, ACTIVE_SERVER_ID_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_LOGIN_USERNAME_KEY, SERVER_READY_KEY} from '@config/serverSelection';
 import {CROSS_SERVER_PROFILE_CONTEXT_KEY} from '@config/serverHost';
 import {storeUsernameDraft, storeUsernameToSubmit, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {chatLink, encodeFragmentLink, inviteLink} from './helpers/fragmentLink';
@@ -281,7 +281,7 @@ describe('a tab opened for a linked server', () => {
       document.body.append(app);
     });
     await restoreTab(await setup(), OTHER, mountApp);
-    await settle();
+    await vi.waitFor(() => expect(field.value).toBe('Alice_123'));
 
     expect(mountApp).toHaveBeenCalledOnce();
     expect(document.querySelectorAll('#auth-pages')).toHaveLength(1);
@@ -296,7 +296,7 @@ describe('a tab opened for a linked server', () => {
   }
 
   it.each([
-    ['cannot be reached', new Error('offline')],
+    ['cannot be reached', new ServerUnreachableError('offline')],
     ['is not understood', new Error('not a Teagram server: missing mtproto')]
   ])('says so on the card when Teagram\'s server %s', async(_name, failure) => {
     mocks.resolveServerProfile.mockRejectedValue(failure);
@@ -307,6 +307,33 @@ describe('a tab opened for a linked server', () => {
     expectNoOwnName();
     expect(root().textContent).toContain('Could not connect to Teagram\'s server');
     expect(button('Try again').disabled).toBe(false);
+  });
+
+  it.each<[string, (probe: Awaited<ReturnType<typeof setup>>['dependencies']['probeWebSocket']) => void]>([
+    ['discovery', () => mocks.resolveServerProfile.mockRejectedValue(new TypeError('x is undefined'))],
+    ['the socket check', (probe) => probe.mockRejectedValue(new TypeError('x is undefined'))]
+  ])('names no network when %s fails with a fault of the page', async(_name, breaks) => {
+    mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
+    const {card, dependencies} = await setup();
+    breaks(dependencies.probeWebSocket);
+
+    await card.own(OWN);
+
+    expect(root().textContent).toContain('Teagram couldn\'t load. Try again.');
+    expect(root().textContent).not.toContain('Could not connect');
+    expect(button('Try again').disabled).toBe(false);
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+    expect(console.error).toHaveBeenCalledWith('Could not connect to Teagram\'s server', expect.any(TypeError));
+  });
+
+  it('says that Teagram\'s server cannot be reached when its socket does not open', async() => {
+    mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
+    const {card, dependencies} = await setup();
+    dependencies.probeWebSocket.mockResolvedValue(false);
+
+    await card.own(OWN);
+
+    expect(root().textContent).toContain('Could not connect to Teagram\'s server');
   });
 
   it('says that the browser cannot pin Teagram\'s server, not that it is unreachable', async() => {
@@ -360,13 +387,28 @@ describe('a tab opened for a linked server', () => {
   });
 
   // only the pin write of Teagram's own server says that the browser could not save it
-  it('says that another server cannot be reached when its discovery throws what storage would', async() => {
+  it.each([
+    ['cannot be reached', new ServerUnreachableError('offline'), 'Could not connect to this server.'],
+    ['fails with a fault of the page', new TypeError('x is undefined'), 'Teagram couldn\'t load. Try again.']
+  ])('offers "Try again" on the server field when a typed server %s', async(_name, failure, line) => {
+    mocks.resolveServerProfile.mockRejectedValue(failure);
+    const {card} = await setup();
+    await card.change();
+    type(hostField(), OTHER);
+
+    press('Next');
+
+    await vi.waitFor(() => expect(button('Try again')?.disabled).toBe(false));
+    expect(root().textContent).toContain(line);
+  });
+
+  it('does not say that the browser could not save another server when its discovery throws what storage would', async() => {
     mocks.resolveServerProfile.mockRejectedValue(new DOMException('refused', 'SecurityError'));
     const {card, dependencies} = await setup();
 
     await (await card.linked(OTHER, vi.fn(async() => {})))();
 
-    expect(root().textContent).toContain('Could not connect to this server. Check the address and your connection, then try again.');
+    expect(root().textContent).toContain('Teagram couldn\'t load. Try again.');
     expect(root().textContent).not.toContain('Could not save this server');
     expect(dependencies.probeWebSocket).not.toHaveBeenCalled();
   });
@@ -420,7 +462,9 @@ describe('a tab opened for a linked server', () => {
     return opener;
   }
 
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
+  // every promise callback queued runs before a timer does, however busy the machine. For what must
+  // not happen; what must is waited for
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
   afterEach(() => {
     window.name = '';
     delete (window as any).opener;
@@ -492,7 +536,8 @@ describe('a tab opened for a linked server', () => {
     await vi.waitFor(() => expect(importApp).toHaveBeenCalledOnce());
     // the app's modules load cold, which takes a busy machine longer than any fixed wait
     await importApp.mock.results[0].value;
-    await settle();
+    await vi.waitFor(() => expect(opener.postMessage).toHaveBeenCalledTimes(2));
+    await flush();
     expect(registered).toBe(newer);
     expect(tab.capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
     // a rejected invite has its sender close this tab
@@ -513,17 +558,15 @@ describe('a tab opened for a linked server', () => {
 
     press('Try again');
 
-    await vi.waitFor(() => expect(importApp).toHaveBeenCalledOnce());
-    await settle();
-    expect(opener.postMessage.mock.lastCall[0].type).toBe('invite-secret-received');
+    await vi.waitFor(() => expect(opener.postMessage.mock.lastCall[0].type).toBe('invite-secret-received'));
+    await flush();
     // no field under the lock takes what is typed
     expect(root()).toBeNull();
     document.querySelector('.passcode-lock-screen').remove();
-    await settle();
 
-    const unclaimed = window.dispatchEvent(new Event('teagram-auth-card-failed', {cancelable: true}));
+    // claimed once the card has seen the lock go
+    await vi.waitFor(() => expect(window.dispatchEvent(new Event('teagram-auth-card-failed', {cancelable: true}))).toBe(false));
 
-    expect(unclaimed).toBe(false);
     expect(root().textContent).toContain('Teagram couldn\'t load. Try again, then open your invite link again.');
   });
 
@@ -538,22 +581,24 @@ describe('a tab opened for a linked server', () => {
 
     await restoreTab(tab, host, undefined, {ready: false});
     await vi.waitFor(() => expect(root().textContent).toContain('doesn\'t match the one this page expects'));
-    await settle();
+    await flush();
 
     // told nothing, the sender neither closes this tab nor gives up on the invite
     expect(opener.postMessage).not.toHaveBeenCalled();
     expect(window.name).toContain('teagram-v1-invite:');
 
     press('Try again');
-    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledTimes(2));
-    await settle();
+    // refused a second time, and offered again
+    await vi.waitFor(() => expect(button('Try again')?.disabled).toBe(false));
+    await flush();
 
+    expect(mocks.resolveServerProfile).toHaveBeenCalledTimes(2);
     expect(opener.postMessage).not.toHaveBeenCalled();
     expect(tab.dependencies.probeWebSocket).not.toHaveBeenCalled();
 
     press('Try again');
     await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
-    await settle();
+    await flush();
 
     expect(tab.dependencies.probeWebSocket).toHaveBeenCalledOnce();
     // the reloaded page asks for it
@@ -569,7 +614,7 @@ describe('a tab opened for a linked server', () => {
 
     await restoreTab(tab, OTHER, undefined, {ready: false});
     await vi.waitFor(() => expect(button('Try again')).toBeDefined());
-    await settle();
+    await flush();
     expect(opener.postMessage).not.toHaveBeenCalled();
 
     press('Try again');
@@ -587,7 +632,7 @@ describe('a tab opened for a linked server', () => {
     const {importApp} = await restoreTab(tab, host);
 
     await vi.waitFor(() => expect(root().textContent).toContain('doesn\'t match the one this page expects'));
-    await settle();
+    await flush();
     expectNoOwnName();
     expect(mocks.resolveServerProfile).toHaveBeenCalledOnce();
     expect(tab.dependencies.probeWebSocket).not.toHaveBeenCalled();
@@ -616,7 +661,8 @@ describe('a tab opened for a linked server', () => {
         if(invited) tab.capture.capturePrivateUsernameInviteFragment(INVITE);
       }
     });
-    await settle();
+    await vi.waitFor(() => expect(root().textContent).toContain(line));
+    await flush();
 
     expect(showPanel).not.toHaveBeenCalled();
     expect(root().textContent).toContain(line);
@@ -652,7 +698,8 @@ describe('the foot link while a saved server is being checked', () => {
     expect(document.activeElement).toBe(hostField());
     expect([hostField().selectionStart, hostField().selectionEnd]).toEqual([0, OTHER.length]);
     expect(button('Checking…')).toBeUndefined();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await card.linksRead();
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(mocks.resolveServerProfile).toHaveBeenCalledOnce();
 
     press('Use Teagram\'s server');
@@ -3430,7 +3477,8 @@ describe('a link for another server opened after "Next" on Teagram\'s server', (
     await answer();
 
     fail();
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // nothing here waits on the clock: what the answer sets off has run when this does
+    await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(dependencies.routeLink).toHaveBeenCalledOnce();
     expect(dependencies.startApp).not.toHaveBeenCalled();
@@ -4626,11 +4674,12 @@ describe('a link to another server that arrives while a confirmed pin waits for 
 
     openInAddressBar(chatLink('third.example'));
     lock.resolve();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(actual.getServerPin(OTHER)).toBeUndefined();
     read.resolve();
 
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // the write ends once the link is read, refused as superseded
+    await expect(mocks.writeServerPin.mock.results[0].value).rejects.toThrow();
     expect(actual.getServerPin(OTHER)).toBeUndefined();
   });
 });

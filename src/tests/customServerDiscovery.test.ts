@@ -351,7 +351,7 @@ describe('custom server discovery', () => {
       const request = fetchServerDiscovery('demo.example', fetcher as any).catch((error) => error);
 
       await vi.advanceTimersByTimeAsync(DISCOVERY_TIMEOUT_MS);
-      await expect(request).resolves.toMatchObject({name: 'AbortError'});
+      await expect(request).resolves.toMatchObject({reason: {name: 'AbortError'}});
       expect(aborted).toBe(true);
     } finally {
       vi.useRealTimers();

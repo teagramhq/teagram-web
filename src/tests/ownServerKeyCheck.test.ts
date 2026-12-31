@@ -6,6 +6,9 @@ import {
   OwnServerKeyError,
   OwnServerKeyListError,
   resolveServerProfile,
+  SERVER_PINS_KEY,
+  serverFailureKey,
+  ServerUnreachableError,
   storeSavedServerTarget,
   updateServerPins,
   validateDiscoveryDocument
@@ -186,3 +189,28 @@ it.each(['server.teagram.io:443', 'server.teagram.io.example.org', 'notserver.te
     expect(getServerPin(profile.server.host)).toBeUndefined();
   }
 );
+
+// writing over a pin store that does not parse would drop every other server's pin
+it.each([
+  ['is cut off', '{"chat.example":{"host":"chat.example","key_fingerprint":"ab"}'],
+  ['is not an object', '["chat.example"]']
+])('writes nothing over a pin store that %s, and says so', async(_name, stored) => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  localStorage.setItem(SERVER_PINS_KEY, stored);
+
+  const error = await resolveServerProfile('web.teagram.io', serve('web.teagram.io', current))
+  .then(() => undefined as unknown, (reason: unknown) => reason);
+
+  expect(serverFailureKey(error)).toBe('Teagram.Server.SaveFailed');
+  await expect(updateServerPins((pins) => { delete pins['chat.example']; })).rejects.toThrow();
+  expect(localStorage.getItem(SERVER_PINS_KEY)).toBe(stored);
+  expect(log).toHaveBeenCalledWith('Could not read the saved server pins', expect.any(Error));
+  log.mockRestore();
+});
+
+it.each([
+  ['the request fails', async(): Promise<Response> => { throw new TypeError('Failed to fetch'); }],
+  ['the response breaks off', async() => new Response(new ReadableStream({pull: (controller) => controller.error(new TypeError('network error'))}))]
+])('tells a discovery where %s apart from a fault of the page', async(_name, fetcher) => {
+  await expect(resolveServerProfile('web.teagram.io', fetcher as typeof fetch)).rejects.toBeInstanceOf(ServerUnreachableError);
+});

@@ -19,6 +19,7 @@ import {
   SERVER_RESTORE_FOCUS_KEY,
   SERVER_TARGET_KEY,
   serverFailureKey,
+  ServerUnreachableError,
   storeSavedServerTarget,
   writeServerPin
 } from '@config/serverSelection';
@@ -96,7 +97,8 @@ export function discoveryErrorKey(host: string, error: unknown): BootShellString
   if(/not a Teagram server/i.test(message)) return 'Teagram.Server.Unsupported';
   // Teagram's own server is pinned by discovery, which fails where the browser can't do that safely
   if(/safely confirm/.test(message)) return 'Teagram.Server.PinUnavailable';
-  return 'Teagram.Server.Unreachable';
+  // anything else may be a fault of the page, so its line names no network
+  return error instanceof ServerUnreachableError ? 'Teagram.Server.Unreachable' : 'Teagram.Server.LoadFailed';
 }
 
 // the fingerprints go to the console only
@@ -804,7 +806,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       await settleLinks();
       if(!attempt.current()) return;
       if(!await dependencies.probeWebSocket(profile.server.target.endpoint, attempt.signal)) {
-        throw new Error('The WebSocket probe failed');
+        throw new ServerUnreachableError('The WebSocket probe failed');
       }
       await settleLinks();
       if(!attempt.current()) return;
@@ -945,7 +947,9 @@ export function createServerCard(dependencies: ServerCardDependencies) {
 
     function failDiscovery(host: string, error: unknown) {
       const key = discoveryErrorKey(host, error);
-      fail(key, ['Teagram.Server.Unreachable', 'Teagram.Server.OwnKeyMismatch', 'Teagram.Server.SaveFailed'].includes(key));
+      // every line that says "Try again" comes with the button
+      fail(key, ['Teagram.Server.Unreachable', 'Teagram.Server.OwnKeyMismatch', 'Teagram.Server.LoadFailed',
+        'Teagram.Server.SaveFailed'].includes(key));
     }
 
     async function confirmFirstUse(server: DiscoveredServer, attempt: Attempt) {

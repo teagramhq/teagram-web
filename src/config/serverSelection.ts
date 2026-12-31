@@ -301,6 +301,17 @@ export async function validateDiscoveryDocument(hostInput: string, value: unknow
   return {host, id, target, pin, spkiFingerprint, turnstileSiteKey, guestSignUpEnabled, wipeGeneration};
 }
 
+// the request to a server did not get through, as opposed to the page failing on its own
+export class ServerUnreachableError extends Error {
+  constructor(message: string, readonly reason?: unknown) {
+    super(message);
+  }
+}
+
+function unreachable(error: unknown): never {
+  throw new ServerUnreachableError(String(error), error);
+}
+
 export async function fetchServerDiscovery(hostInput: string, fetcher: typeof fetch = fetch, signal?: AbortSignal): Promise<DiscoveredServer> {
   const host = normalizeServerHost(hostInput);
   const controller = new AbortController();
@@ -314,7 +325,7 @@ export async function fetchServerDiscovery(hostInput: string, fetcher: typeof fe
       credentials: 'omit',
       signal: controller.signal,
       headers: {accept: 'application/json'}
-    });
+    }).catch(unreachable);
     if(!response.ok) throw new Error(`Server discovery failed (${response.status})`);
     const declaredLength = Number(response.headers.get('content-length'));
     if(Number.isFinite(declaredLength) && declaredLength > DISCOVERY_MAX_BYTES) {
@@ -326,7 +337,7 @@ export async function fetchServerDiscovery(hostInput: string, fetcher: typeof fe
     const chunks: Uint8Array[] = [];
     let size = 0;
     while(true) {
-      const {done, value} = await reader.read();
+      const {done, value} = await reader.read().catch(unreachable);
       if(done) break;
       size += value.byteLength;
       if(size > DISCOVERY_MAX_BYTES) {
@@ -358,13 +369,19 @@ export function formatSPKIFingerprint(fingerprint: string) {
   return fingerprint.match(/.{1,4}/g)?.join(':').toUpperCase() || fingerprint.toUpperCase();
 }
 
-export function readServerPins(): Record<string, ServerPin> {
+// `undefined` for a store that does not parse
+function parseServerPins(): Record<string, ServerPin> | undefined {
   try {
     const parsed = JSON.parse(localStorage.getItem(SERVER_PINS_KEY) || '{}');
-    return record(parsed) ? parsed as Record<string, ServerPin> : {};
-  } catch{
-    return {};
+    if(record(parsed)) return parsed as Record<string, ServerPin>;
+    console.error('Could not read the saved server pins', new Error('Not an object'));
+  } catch(error) {
+    console.error('Could not read the saved server pins', error);
   }
+}
+
+export function readServerPins(): Record<string, ServerPin> {
+  return parseServerPins() || {};
 }
 
 // `settle` runs once the lock is held, before `update` looks at anything: a wait for the lock can be long
@@ -375,7 +392,9 @@ export function updateServerPins(update: (pins: Record<string, ServerPin>) => vo
 
   return navigator.locks.request(SERVER_PINS_LOCK, async() => {
     await settle?.();
-    const pins = readServerPins();
+    const pins = parseServerPins();
+    // writing over it would drop every other server's pin
+    if(!pins) throw new DOMException('The saved server pins cannot be read', 'DataError');
     update(pins);
     localStorage.setItem(SERVER_PINS_KEY, JSON.stringify(pins));
   });

@@ -337,7 +337,8 @@ describe('a link opened while the server card loads, with another server saved',
     void start((_capture) => capture = _capture);
 
     await vi.waitFor(() => expect(mocks.routeAgain).toHaveBeenCalledOnce(), {timeout: 30_000});
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // no second question: what the first sets off has run when this does
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(mocks.routeAgain).toHaveBeenCalledOnce();
     expect(mocks.resolveServerProfile).not.toHaveBeenCalled();
   }, 60_000);
@@ -365,7 +366,8 @@ describe('a link opened while the server card loads, with another server saved',
     });
 
     await vi.waitFor(() => expect(document.querySelector('input[aria-label="Server address"]')).not.toBeNull(), {timeout: 30_000});
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await vi.waitFor(() => expect(mocks.routeAgain).toHaveBeenCalledTimes(asks), {timeout: 30_000});
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(mocks.route).toHaveBeenCalledTimes(atStartup ? 1 : 0);
     expect(mocks.routeAgain).toHaveBeenCalledTimes(asks);
     expect(capture.getCapturedPrivateUsernameInvite()).toBe(invite);
