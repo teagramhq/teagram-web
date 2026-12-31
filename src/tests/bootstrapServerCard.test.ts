@@ -1543,6 +1543,34 @@ describe('a link for a third server, after another tab saved a server during the
     leave();
   });
 
+  it.each([
+    ['Teagram\'s server', OWN, INVITE, false],
+    ['the saved server', OTHER, inviteLink(OTHER), false],
+    ['the saved server, after a navigation the app intercepts', OTHER, inviteLink(OTHER), true]
+  ])('gives the form of %s no older invite while a newer link naming web.teagram.io is read', async(_name, saved, invite, intercepted) => {
+    const leave = saved === OTHER ? onCustomServer() : () => {};
+    const {app, capture, card, decode} = await loadingApp(saved);
+    capture.capturePrivateUsernameInviteFragment(invite);
+    decode();
+    await card.linksRead();
+    expect(capture.getCapturedPrivateUsernameInvite()).toBe(invite);
+
+    // its server is never read here
+    if(intercepted) {
+      (location as any).hash = chatLink(OWN);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    } else {
+      openInAddressBar(chatLink(OWN));
+    }
+    app.listen();
+    app.mount();
+    await app.mounted;
+
+    expect(app.taken).toEqual([]);
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+    leave();
+  });
+
   it('hands the saved server\'s app its own invite once the server it names is read', async() => {
     const leave = onCustomServer();
     const {app, capture, dependencies, decode} = await loadingApp(OTHER);
@@ -3640,6 +3668,29 @@ describe('a link refused after "Next" was pressed', () => {
     expect(sent).not.toHaveBeenCalled();
   });
 
+  // the app intercepts the navigation, which then fires no `hashchange`
+  it.each([
+    ['"Next"', false],
+    ['"Create account"', true]
+  ])('takes back %s under server.teagram.io for a link the app intercepts', async(_name, register) => {
+    const {dependencies, field, sent, discovery, holdApp, answer} = await connecting('server.teagram.io', {register});
+    holdApp();
+    type(username(), 'Alice_123');
+    if(!register) press('Next');
+    discovery.resolve(profile('server.teagram.io'));
+    await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledOnce());
+
+    (location as any).hash = chatLink();
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(username().readOnly).toBe(false);
+    await answer();
+
+    await vi.waitFor(() => expect(field.value).toBe('Alice_123'));
+    expect(sent).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBeNull();
+    expect(sessionStorage.getItem(SERVER_LOGIN_USERNAME_KEY)).toBeNull();
+  });
+
   it('does not open "Create account" either', async() => {
     const {dependencies, capture, discovery, holdApp, answer} = await connecting('server.teagram.io', {register: true});
     holdApp();
@@ -3678,6 +3729,32 @@ describe('a link refused after "Next" was pressed', () => {
     capture.capturePrivateUsernameInviteFragment(INVITE);
     await vi.waitFor(() => expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined());
     discovery.resolve(profile(OTHER));
+    load.resolve();
+
+    await vi.waitFor(() => expect(field.value).toBe('Alice_123'));
+    expect(sent).not.toHaveBeenCalled();
+  });
+
+  it('does not send it to another saved server after a link the app intercepts', async() => {
+    saveOther();
+    mocks.resolveServerProfile.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(profile(OTHER));
+    const {card, dependencies} = await setup();
+    await withRealDrop(dependencies);
+    const {field, sent} = appCard(dependencies);
+    const load = later<void>();
+    const showApp = dependencies.startApp.getMockImplementation();
+    dependencies.startApp.mockImplementation(async() => {
+      await load.promise;
+      await showApp();
+    });
+    await card.saved(OTHER, 0, OTHER);
+    type(hostField(), OTHER);
+    type(username(), 'Alice_123');
+    press('Next');
+    await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledOnce());
+
+    (location as any).hash = chatLink();
+    window.dispatchEvent(new PopStateEvent('popstate'));
     load.resolve();
 
     await vi.waitFor(() => expect(field.value).toBe('Alice_123'));

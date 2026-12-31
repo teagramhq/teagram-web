@@ -240,7 +240,9 @@ describe('v1 invite account handoff', () => {
     await expect(transfer).resolves.toBe(false);
     expect(onIdentityMismatch).toHaveBeenCalledOnce();
     expect(child.postMessage).not.toHaveBeenCalled();
-    expect(handoff!.cancel).toBeDefined();
+    // the tab shows what changed: a sender that gives up does not close it
+    handoff!.cancel();
+    expect(child.close).not.toHaveBeenCalled();
   });
 
   it('reports an unavailable target identity to the source', async() => {
@@ -261,6 +263,8 @@ describe('v1 invite account handoff', () => {
 
     await expect(transfer).resolves.toBe(false);
     expect(onTargetUnavailable).toHaveBeenCalledOnce();
+    handoff!.cancel();
+    expect(child.close).toHaveBeenCalledOnce();
   });
 
   it('reports a wrong-server invite separately from an identity change', async() => {

@@ -92,6 +92,8 @@ export function preparePrivateUsernameInviteAccountHandoff(
     // a newer link took its place in the target: it is done with here, and that tab stays open
     if(event.data.type === 'invite-secret-superseded') finish(true);
     if(event.data.type === 'invite-secret-rejected') {
+      // that tab shows what changed, for the visitor to compare and close: it is let go, not closed
+      if(event.data.reason === 'server-identity-mismatch') targetWindow = null;
       try {
         if(event.data.reason === 'server-identity-mismatch') options.onIdentityMismatch?.();
         if(event.data.reason === 'invite-for-other-server') options.onInviteForOtherServer?.();

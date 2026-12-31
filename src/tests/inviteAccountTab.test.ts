@@ -9,6 +9,7 @@ import {chatLink, encodeFragmentLink, inviteLink} from './helpers/fragmentLink';
 const mocks = vi.hoisted(() => ({
   getRuntimeServerId: vi.fn(),
   resolveServerProfile: vi.fn(),
+  getActiveServerHost: vi.fn(),
   toast: vi.fn(),
   toastNew: vi.fn()
 }));
@@ -20,8 +21,8 @@ vi.mock('@config/serverSelection', async(importOriginal) => ({
 }));
 vi.mock('@config/serverContext', async(importOriginal) => ({
   ...await importOriginal<typeof import('@config/serverContext')>(),
-  getActiveServerHost: () => 'web.teagram.io',
-  getActiveServerPin: () => ({host: 'web.teagram.io', endpoint: 'wss://web.teagram.io/apiws', dc_id: 2, key_fingerprint: 'a'.repeat(64)}),
+  getActiveServerHost: mocks.getActiveServerHost,
+  getActiveServerPin: () => profile(mocks.getActiveServerHost(), 'default').pin,
   getRuntimeServerId: mocks.getRuntimeServerId
 }));
 vi.mock('@lib/accounts/accountController', () => ({default: {getTotalAccounts: async() => 1}}));
@@ -88,6 +89,7 @@ beforeAll(async() => {
 beforeEach(() => {
   account = createInviteTab();
   mocks.getRuntimeServerId.mockReturnValue('default');
+  mocks.getActiveServerHost.mockReturnValue(OWN);
   sockets.length = 0;
   vi.stubGlobal('open', account.open);
   vi.stubGlobal('WebSocket', OpeningSocket);
@@ -114,10 +116,10 @@ afterEach(() => {
 });
 
 // the signed-in app: the visitor agrees to add an account for the invite. `done` settles with the handoff
-async function sendFromSignedInApp() {
+async function sendFromSignedInApp(inviteHost?: string) {
   const {handleSignedInInviteLink} = await import('@/pages/privateUsernameInviteFlow');
   let settled = false;
-  const done = handleSignedInInviteLink(SECRET, 'v1').then(() => { settled = true; });
+  const done = handleSignedInInviteLink(SECRET, 'v1', inviteHost).then(() => { settled = true; });
   await vi.waitFor(() => expect(account.tab.location.replace).toHaveBeenCalled());
   return {done, settled: () => settled};
 }
@@ -239,6 +241,40 @@ describe('the account tab for an invite, with an unlisted key of Teagram\'s serv
     expect(account.sender.postMessage).toHaveBeenCalledExactlyOnceWith(inviteDropped(), expect.any(String));
     expect(account.tab.postMessage).not.toHaveBeenCalled();
     expect(mocks.toastNew).not.toHaveBeenCalled();
+  });
+});
+
+describe('the account tab for an invite, with a changed key of another server', () => {
+  it('stays open on the warning, while its sender drops the invite at once', async() => {
+    const id = 'custom-' + 'a'.repeat(64);
+    const changed = profile(OTHER, id);
+    mocks.getActiveServerHost.mockReturnValue(OTHER);
+    mocks.getRuntimeServerId.mockReturnValue(id);
+    mocks.resolveServerProfile.mockResolvedValue({
+      ...changed,
+      server: {...changed.server, spkiFingerprint: 'b'.repeat(64)},
+      pinState: 'mismatch'
+    });
+    const sent = await sendFromSignedInApp(OTHER);
+    account.arrive('/?account=2');
+
+    await start();
+    await sent.done;
+
+    const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+    await vi.waitFor(() => expect(dialog()?.textContent).toContain('bbbb-bbbb'));
+    expect(dialog().textContent).toContain('aaaa-aaaa');
+    expect(account.tab.close).not.toHaveBeenCalled();
+    expect(account.tab.postMessage).not.toHaveBeenCalled();
+    expect(mocks.toast).toHaveBeenCalledExactlyOnceWith('The server identity changed. The invite was discarded for your safety.');
+    expect(mocks.toastNew).not.toHaveBeenCalled();
+
+    [...dialog().querySelectorAll('button')].find((element) => element.textContent === 'Cancel').click();
+
+    expect(dialog()).toBeNull();
+    expect(card().textContent).toContain('no longer matches the identity pinned in this browser');
+    expect(account.tab.close).not.toHaveBeenCalled();
+    expect(sockets).toEqual([]);
   });
 });
 

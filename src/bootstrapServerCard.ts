@@ -391,14 +391,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     }
   }
 
-  // one that names a host is for Teagram's server only when that host is it. `replace` runs once it is
-  // known to be the latest link, whichever server it is for
-  function whenRead(fragment: string, forTeagram: (held?: string) => unknown, replace = () => {}) {
+  // one that names a host is for Teagram's server only when that host is it
+  function whenRead(fragment: string, forTeagram: (held?: string) => unknown) {
     const own = ++linkCount;
     // it has not left the address since. An invite never stays there: it is current while it is held
     const current = () => location.hash === fragment || getCapturedPrivateUsernameInvite() === fragment;
     if(!namesLinkHost(fragment)) {
-      replace();
       forTeagram();
       return;
     }
@@ -408,7 +406,6 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     const read = (host?: string) => {
       // not one that a newer link replaced
       if(own !== linkCount || !current()) return;
-      replace();
       // one that can't be read is refused, whichever server the card is for
       if(!host) return refuseUnread(fragment);
       if(host === DEFAULT_SERVER_HOST) return forTeagram(release && fragment);
@@ -470,25 +467,34 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     if(!card.view.gone) card.view.patch({refused: refusedLine(host)});
   }
 
+  // An invite leaves the address as it is captured: a link that stays there is newer, and replaces it at
+  // once, as the app's form may mount while that link is still being read
+  function dropOlderInvite() {
+    // with none held there is nothing to drop, and a tab's other pending invite stays marked. Behind the
+    // passcode lock no form has taken it yet
+    const older = getCapturedPrivateUsernameInvite();
+    if(older !== undefined && card && !card.view.replaced) dropPrivateUsernameInvite(older);
+  }
+
   function readAddressLink(forTeagram: (held?: string) => unknown = () => linkOpened()) {
     if(!location.hash.startsWith('#~')) return;
-    // an invite leaves the address as it is captured: what stays is a newer link, which replaces it
-    const older = getCapturedPrivateUsernameInvite();
-    whenRead(location.hash, forTeagram, () => {
-      // with none held there is nothing to drop, and a tab's other pending invite stays marked. Behind the
-      // passcode lock no form has taken it yet
-      if(older !== undefined && card && !card.view.replaced && getCapturedPrivateUsernameInvite() === older) {
-        dropPrivateUsernameInvite(older);
-      }
-    });
+    dropOlderInvite();
+    whenRead(location.hash, forTeagram);
   }
 
   subscribeToCapturedPrivateUsernameInviteFragment((fragment) => whenRead(fragment, (held) => linkOpened(true, held)));
   // a navigation fires `popstate` and then `hashchange`, one the app intercepts only the first
   let popped: string;
   window.addEventListener('popstate', () => {
-    // another server's app refuses its own, and clears its copy of the address (`refuseOpenedLinks`)
-    if(appHost && appHost !== DEFAULT_SERVER_HOST) return;
+    // another server's app refuses its own, and clears its copy of the address (`refuseOpenedLinks`).
+    // Only the card can take back what it still waits to send, and drop the invite it holds
+    if(appHost && appHost !== DEFAULT_SERVER_HOST) {
+      if(location.hash.startsWith('#~')) {
+        cancelPressed();
+        dropOlderInvite();
+      }
+      return;
+    }
     popped = location.hash;
     readAddressLink();
   });
