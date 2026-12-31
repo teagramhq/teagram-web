@@ -1,5 +1,5 @@
 import {createMemo, createSignal, For, onMount, Show} from 'solid-js';
-import {getWebLanguages, isChatTranslationOn, isTranslationOn} from '@lib/languageScreen';
+import {getWebLanguages, isAnyTranslationOn, isChatTranslationOn, isTranslationOn, loadMissingAppConfig} from '@lib/languageScreen';
 import {randomLong} from '@helpers/random';
 import {LangPackLanguage} from '@layer';
 import I18n, {i18n, join} from '@lib/langPack';
@@ -37,7 +37,7 @@ const TranslateSection = () => {
       name="TranslateMessages"
       caption="Translation.DoNotShow"
     >
-      <RowTsx>
+      {isTranslationOn() && (<RowTsx>
         <RowTsx.CheckboxFieldToggle>
           <CheckboxFieldTsx
             checked={appSettings.translations.showInMenu}
@@ -48,7 +48,7 @@ const TranslateSection = () => {
           />
         </RowTsx.CheckboxFieldToggle>
         <RowTsx.Title>{i18n('ShowTranslateButton')}</RowTsx.Title>
-      </RowTsx>
+      </RowTsx>)}
       {isChatTranslationOn() && (<RowTsx>
         <RowTsx.CheckboxFieldToggle>
           <CheckboxFieldTsx
@@ -61,7 +61,7 @@ const TranslateSection = () => {
         </RowTsx.CheckboxFieldToggle>
         <RowTsx.Title>{i18n('ShowTranslateChatButton')}</RowTsx.Title>
       </RowTsx>)}
-      {appSettings.translations.enabled && (<RowTsx
+      <RowTsx
         clickable={async() => {
           const languages = await pickLanguage(true, doNotTranslate());
           setAppSettings('translations', 'doNotTranslate', languages);
@@ -74,7 +74,7 @@ const TranslateSection = () => {
           }
           titleRightSecondary
         >{i18n('DoNotTranslate')}</RowTsx.Title>
-      </RowTsx>)}
+      </RowTsx>
     </Section>
   );
 };
@@ -102,8 +102,10 @@ const LanguageListSection = () => {
     setFailure();
     let langs1: LangPackLanguage[];
     try {
-      langs1 = await getWebLanguages();
-    } catch{
+      // * without a config it is unknown which translation switches the server has: a failure to load
+      [langs1] = await Promise.all([getWebLanguages(), loadMissingAppConfig()]);
+    } catch(err) {
+      console.error('the Language screen could not be loaded', err);
       const [message, retry] = await Promise.all([
         wordString('Teagram.Language.ListFailed'),
         wordString('Teagram.Server.TryAgain')
@@ -161,7 +163,7 @@ const LanguageListSection = () => {
         </div>
       </Section>
     )}</Show>
-    <Show when={!isTranslationOn() && unavailable()}>
+    <Show when={!isAnyTranslationOn() && unavailable()}>
       <Section>
         <div class={styles.empty} role="status">{unavailable()}</div>
       </Section>
@@ -209,7 +211,7 @@ const Language = () => {
 
   return (
     <>
-      <Show when={isTranslationOn()}>
+      <Show when={isAnyTranslationOn()}>
         <TranslateSection />
       </Show>
       <LanguageListSection />

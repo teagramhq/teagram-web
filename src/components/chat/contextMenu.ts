@@ -1528,8 +1528,7 @@ export default class ChatContextMenu {
 
   private createChecklistItemSubmenu = async({middleware}: CreateSubmenuArgs) => {
     const {item, completion} = this.checklistItem;
-    const message = this.message as Message.message & {media: MessageMedia.messageMediaToDo};
-    const canEdit = await this.managers.appMessagesManager.canEditMessage(message, 'text');
+    // * the server takes no change to a checklist: a task can only be read and copied
     const buttons: ButtonMenuItemOptionsVerifiable[] = [
       {
         icon: 'check',
@@ -1539,53 +1538,9 @@ export default class ChatContextMenu {
         onClick: noop
       },
       {
-        icon: completion ? 'checklist_undone' : 'checklist_done',
-        text: completion ? 'ChecklistUncheck' : 'ChecklistCheck',
-        verify: () => message.media.todo.pFlags.others_can_complete || message.fromId === this.managers.rootScope.myId,
-        onClick: () => {
-          this.managers.appMessagesManager.updateTodo({
-            peerId: message.peerId,
-            mid: message.mid,
-            taskId: item.id,
-            action: completion ? 'uncomplete' : 'complete'
-          })
-        }
-      },
-      {
         icon: 'copy',
         text: 'Copy',
         onClick: () => copyTextToClipboard(item.title.text)
-      },
-      {
-        icon: 'edit',
-        text: 'ChecklistEditItem',
-        verify: () => canEdit,
-        onClick: async() => {
-          const {default: showChecklistPopup} = await import('@components/popups/checklist');
-          showChecklistPopup({
-            chat: this.chat,
-            editMessage: message,
-            focusItemId: item.id
-          });
-        }
-      },
-      {
-        icon: 'delete',
-        text: 'ChecklistDeleteItem',
-        verify: () => canEdit,
-        separator: true,
-        danger: true,
-        onClick: async() => {
-          await this.managers.appMessagesManager.editMessage(message, message.message, {
-            newMedia: {
-              _: 'inputMediaTodo',
-              todo: {
-                ...message.media.todo,
-                list: message.media.todo.list.filter((v) => v.id !== item.id)
-              }
-            }
-          });
-        }
       }
     ];
 
@@ -2142,15 +2097,6 @@ export default class ChatContextMenu {
 
   private onEditClick = async() => {
     const message = this.getMessageWithText();
-    if(message._ === 'message' && message.media?._ === 'messageMediaToDo') {
-      const {default: showChecklistPopup} = await import('@components/popups/checklist');
-      showChecklistPopup({
-        chat: this.chat,
-        editMessage: message as any
-      });
-      return;
-    }
-
     if(message?._ === 'message' && message.suggested_post) {
       this.chat.input.initSuggestPostChange(message.mid);
       return;

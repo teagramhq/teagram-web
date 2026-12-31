@@ -34,24 +34,43 @@ export const getWebLanguages = (): Promise<LangPackLanguage[]> => {
   });
 };
 
+/** Translating single messages */
 export const isTranslationOn = (appConfig = useAppConfig()) => appConfig?.translations_manual_enabled === 'enabled';
 
-/** The switch for translating whole chats, a part of the translation switches */
-export const isChatTranslationOn = (appConfig = useAppConfig()) => isTranslationOn(appConfig) && appConfig.translations_auto_enabled === 'enabled';
+/** Translating whole chats, which the server turns on by itself */
+export const isChatTranslationOn = (appConfig = useAppConfig()) => appConfig?.translations_auto_enabled === 'enabled';
 
-const TRANSLATION_CONTROLS = ['TranslateMessages', 'ShowTranslateButton', 'DoNotTranslate', 'ShowTranslateChatButton'];
+/** Whether the screen has a part about translation at all */
+export const isAnyTranslationOn = (appConfig = useAppConfig()) => isTranslationOn(appConfig) || isChatTranslationOn(appConfig);
+
+// * a map, as the key can be whatever a link says
+const TRANSLATION_CONTROLS = new Map<string, (appConfig: ReturnType<typeof useAppConfig>) => boolean>([
+  ['TranslateMessages', isAnyTranslationOn],
+  ['ShowTranslateButton', isTranslationOn],
+  ['DoNotTranslate', isAnyTranslationOn],
+  ['ShowTranslateChatButton', isChatTranslationOn]
+]);
 
 /** Whether `key` names a translation control of the screen that the server leaves out */
 export const isTranslationControlMissing = (key: string, appConfig = useAppConfig()) => {
-  if(!TRANSLATION_CONTROLS.includes(key)) return false;
-  return !(key === 'ShowTranslateChatButton' ? isChatTranslationOn(appConfig) : isTranslationOn(appConfig));
+  const isOn = TRANSLATION_CONTROLS.get(key);
+  return !!isOn && !isOn(appConfig);
+};
+
+// * the store is empty until a config has been kept: nothing is known about translation till then
+const isAppConfigKept = () => !!Object.keys(useAppConfig() ?? {}).length;
+
+/** Asks for the app config where none is kept, so that the screen can report a failure */
+export const loadMissingAppConfig = async() => {
+  if(isAppConfigKept()) return;
+  await bindManagersToSession(rootScope.managers).apiManager.getAppConfig();
 };
 
 /** For the views that lead to the screen: whether to show the way there, asked as they are set up */
 export const useLanguageScreenOffered = () => {
   // * what a failure means for the views is in the signal already, and the screen itself reports it
   getWebLanguages().catch(noop);
-  return () => isTranslationOn() || hasWebLanguages();
+  return () => isAnyTranslationOn() || hasWebLanguages();
 };
 
 /**
@@ -63,19 +82,22 @@ export const withLanguageScreen = async(control: string, then: (offered: boolean
   const session = getAccountSession();
   const managers = bindManagersToSession(rootScope.managers);
   let appConfig: ReturnType<typeof useAppConfig>;
+  let isUnknown = false;
   try {
     appConfig = await managers.apiManager.getAppConfig();
   } catch(err) {
     // * MIDDLEWARE is the switch of account below
     if((err as ApiError).type !== 'MIDDLEWARE') console.error('no app config for the Language screen', err);
     appConfig = useAppConfig();
+    isUnknown = !isAppConfigKept();
   }
 
   // * before the languages are asked for: that would go to the account shown now
   if(isSessionLeaving(session)) return;
 
-  const offered = TRANSLATION_CONTROLS.includes(control) ?
+  // * with nothing known the screen is opened: it says that it could not load, and offers a retry
+  const offered = isUnknown || (TRANSLATION_CONTROLS.has(control) ?
     !isTranslationControlMissing(control, appConfig) :
-    isTranslationOn(appConfig) || await getWebLanguages().then((languages) => !!languages.length, () => true);
+    isAnyTranslationOn(appConfig) || await getWebLanguages().then((languages) => !!languages.length, () => true));
   return isSessionLeaving(session) ? undefined : then(offered);
 };

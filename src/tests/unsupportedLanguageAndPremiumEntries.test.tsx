@@ -1,5 +1,6 @@
 import {afterEach, beforeEach, expect, it, vi} from 'vitest';
 import {render} from 'solid-js/web';
+import {createStore} from 'solid-js/store';
 import '@helpers/peerIdPolyfill';
 
 // * the Settings list and the Language screen follow what the server offers
@@ -94,7 +95,8 @@ const show = async(screen: () => any) => {
   return container;
 };
 
-const titles = (container: HTMLElement) => Array.from(container.querySelectorAll('.row-title'), (title) => title.textContent).filter(Boolean);
+// * without the values a row shows at its end
+const titles = (container: HTMLElement) => Array.from(container.querySelectorAll('.row-title:not(.row-title-right)'), (title) => title.textContent).filter(Boolean);
 
 it('Settings offers no Premium, Business or gift', async() => {
   const container = await show(() => <Settings />);
@@ -113,7 +115,8 @@ it('Settings has no Language entry when the server offers no language and no tra
 
 it.each([
   ['a language', [english], {}],
-  ['translation', [], {translations_manual_enabled: 'enabled'}]
+  ['translation', [], {translations_manual_enabled: 'enabled'}],
+  ['translation of whole chats alone', [], {translations_auto_enabled: 'enabled'}]
 ])('Settings has a Language entry when the server offers %s', async(_, languages, appConfig) => {
   mocks.state.languages = languages;
   mocks.state.appConfig = appConfig;
@@ -136,7 +139,7 @@ it('the Language screen has the switches and no empty list while translation is 
 
   const container = await show(() => <Language />);
 
-  expect(titles(container)).toEqual(['ShowTranslateButton', 'ShowTranslateChatButton']);
+  expect(titles(container)).toEqual(['ShowTranslateButton', 'ShowTranslateChatButton', 'DoNotTranslate']);
   expect(container.querySelector('input[type="radio"]')).toBeNull();
   expect(container.querySelector('form')).toBeNull();
   expect(container.textContent).not.toContain('Premium');
@@ -157,13 +160,53 @@ it('the Language screen still opens with its switches when the server has no lan
 
   const container = await show(() => <Language />);
 
-  expect(titles(container)).toEqual(['ShowTranslateButton']);
+  expect(titles(container)).toEqual(['ShowTranslateButton', 'DoNotTranslate']);
+});
+
+// * the exclusions hold for both kinds of translation, so they stay editable while either is on
+it.each([
+  ['whole chats alone', {translations_auto_enabled: 'enabled'}, ['ShowTranslateChatButton', 'DoNotTranslate']],
+  ['single messages alone', {translations_manual_enabled: 'enabled'}, ['ShowTranslateButton', 'DoNotTranslate']]
+])('the Language screen follows each switch on its own: %s', async(_, appConfig, expected) => {
+  mocks.state.appConfig = appConfig;
+
+  const container = await show(() => <Language />);
+
+  expect(titles(container)).toEqual(expected);
+});
+
+it('the Language screen offers a retry while it is unknown whether the server translates', async() => {
+  const [appConfig, setAppConfig] = createStore<Record<string, string>>({});
+  mocks.state.appConfig = appConfig;
+  mocks.state.languages = [english];
+  const getAppConfig = vi.fn()
+  .mockRejectedValueOnce({type: 'INTERNAL'})
+  .mockImplementation(async() => setAppConfig({translations_manual_enabled: 'enabled'}));
+  mocks.managers.apiManager = {getAppConfig, invokeApiCacheable: async() => mocks.state.languages};
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+
+  try {
+    const container = await show(() => <Language />);
+
+    await vi.waitFor(() => expect(retryButton(container)).toBeDefined());
+    expect(titles(container)).toEqual([]);
+    expect(container.textContent).not.toContain('available on this server');
+
+    retryButton(container).click();
+
+    await vi.waitFor(() => expect(titles(container)).toEqual(['ShowTranslateButton', 'DoNotTranslate', 'English']));
+    expect(retryButton(container)).toBeUndefined();
+  } finally {
+    delete mocks.managers.apiManager;
+  }
 });
 
 const retryButton = (container: HTMLElement) => Array.from(container.querySelectorAll('button')).find((button) => button.textContent.includes('Try again'));
 
 /** The real request cache, which keeps a refused request, over a server that answers with `invokeApi` */
 const useRequestCache = (invokeApi: () => Promise<unknown>) => {
+  // * a config is kept already, so the list is all that is asked for
+  mocks.state.appConfig = {translations_manual_enabled: 'disabled'};
   mocks.managers.apiManager = Object.assign(Object.create(ApiManagerMethods.prototype), {apiPromisesCacheable: {}, invokeApi});
   vi.spyOn(console, 'error').mockImplementation(() => {});
 };

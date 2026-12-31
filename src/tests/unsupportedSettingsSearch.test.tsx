@@ -67,6 +67,7 @@ const cases: [string, any[], object, string[]][] = [
   ['a web language pack', [english], {}, [...screen, notifications]],
   ['translation by hand', [], {translations_manual_enabled: 'enabled'}, [...screen, ...manual, notifications]],
   ['translation of whole chats too', [], {translations_manual_enabled: 'enabled', translations_auto_enabled: 'enabled'}, [...screen, ...manual, 'ShowTranslateChatButton', notifications]],
+  ['translation of whole chats alone', [], {translations_auto_enabled: 'enabled'}, [...screen, 'ShowTranslateChatButton', 'DoNotTranslate', 'TranslateMessages', notifications]],
   ['invites', [], {user_invites_enabled: true}, ['Teagram.Invite.Title', notifications]]
 ];
 

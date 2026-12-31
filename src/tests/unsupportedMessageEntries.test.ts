@@ -6,6 +6,7 @@ import ChatContextMenu from '@components/chat/contextMenu';
 import SendMenu from '@components/chat/sendContextMenu';
 import {ChatType} from '@components/chat/chatType';
 import {AppPeersManager} from '@appManagers/appPeersManager';
+import {AppMessagesManager} from '@appManagers/appMessagesManager';
 import rootScope from '@lib/rootScope';
 import {getMiddleware} from '@helpers/middleware';
 import contextMenuController from '@helpers/contextMenuController';
@@ -186,6 +187,36 @@ it('a checklist that already exists still shows its tasks, and its menu offers n
   Object.assign(menu, {message});
   menu.setButtons();
   expect(menu.buttons.map((button: any) => button.text)).not.toContain('ChecklistAddTasks');
+});
+
+it('an old checklist in Saved Messages is not edited from the message menu or a task menu, which keeps Copy', async() => {
+  const self = rootScope.myId = (1 as UserId).toPeerId(false);
+  const text = (text: string) => ({_: 'textWithEntities' as const, text, entities: [] as any[]});
+  const item = {_: 'todoItem', id: 1, title: text('Tickets')};
+  const message = {
+    _: 'message', mid: 7, peerId: self, fromId: self, peer_id: {_: 'peerUser', user_id: 1}, date: 1, pFlags: {out: true},
+    media: {_: 'messageMediaToDo', todo: {_: 'todoList', pFlags: {others_can_append: true}, title: text('Trip'), list: [item]}}
+  } as any;
+  const messagesManager = Object.assign(Object.create(AppMessagesManager.prototype), {
+    appUsersManager: {getSelf: () => ({id: 1})},
+    appPeersManager: new AppPeersManager(),
+    canMessageBeEdited: () => true
+  });
+  const managers = {appMessagesManager: messagesManager, rootScope: {myId: self}};
+  rootScope.managers = managers as any;
+  const menu = new ChatContextMenu({type: ChatType.Chat, appConfig: {}, input: {messageInput: {}}} as any, managers as any) as any;
+  Object.assign(menu, {message, checklistItem: {item, completion: undefined}});
+  menu.setButtons();
+
+  for(const name of ['Edit', 'MediaViewer.Context.Edit']) {
+    for(const button of menu.buttons.filter((button: any) => button.text === name)) {
+      expect(!!await button.verify()).toBe(false);
+    }
+  }
+  expect(await messagesManager.canEditMessage(message, 'text')).toBe(false);
+
+  const submenu: HTMLElement = await menu.createChecklistItemSubmenu({middleware: () => true});
+  expect([...submenu.children].map((button) => button.textContent)).toEqual(['Copy']);
 });
 
 it('the menu of a tag on an old saved message says the server does not have the feature, and does not open', () => {

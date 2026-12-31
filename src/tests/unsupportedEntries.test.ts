@@ -180,11 +180,35 @@ test('the sticker menu offers no favourites and nothing to take off Recent', () 
   }
 });
 
-test('the GIF menu still saves and removes a GIF', () => {
+test.each([
+  ['an unsaved', [], 'SaveToGIFs', false],
+  ['a saved', [{id: '5'}], 'Message.Context.RemoveGif', true]
+])('the GIF menu of %s GIF offers its action, which the server is asked for', async(_, saved, text, unsave) => {
+  const saveGif = vi.fn();
+  const previous = rootScope.managers;
+  rootScope.managers = {
+    appDocsManager: {getDoc: async(id: string) => ({id})},
+    appGifsManager: {saveGif},
+    acknowledged: {appGifsManager: {getGifs: async() => ({cached: true, result: Promise.resolve(saved)})}}
+  } as any;
   createStickersContextMenu({listenTo: document.createElement('div'), chatInput: {chat: {peerId: 2}} as any, isGif: true});
-  const texts = mocks.contextMenu.buttons.map((button: any) => button.text);
-  expect(texts).toContain('SaveToGIFs');
-  expect(texts).toContain('Message.Context.RemoveGif');
+  const gif = document.createElement('div');
+  gif.classList.add('gif');
+  gif.dataset.docId = '5';
+  mocks.contextMenu.findElement({target: gif});
+  await mocks.contextMenu.onOpen();
+
+  const actions = [];
+  for(const button of mocks.contextMenu.buttons) {
+    if(['SaveToGIFs', 'Message.Context.RemoveGif'].includes(button.text) && await button.verify()) {
+      actions.push(button);
+    }
+  }
+  expect(actions.map((button) => button.text)).toEqual([text]);
+
+  actions[0].onClick();
+  expect(saveGif).toHaveBeenCalledWith('5', unsave);
+  rootScope.managers = previous;
 });
 
 test('a birthday suggestion is not answered: its button says the server does not have the feature', () => {
@@ -274,6 +298,7 @@ describe('a link to something the server does not have says so, and asks the ser
 
   const manual = {translations_manual_enabled: 'enabled'};
   const whole = {...manual, translations_auto_enabled: 'enabled'};
+  const auto = {translations_auto_enabled: 'enabled'};
 
   test.each([
     ['language/show-button', undefined, {}],
@@ -283,7 +308,8 @@ describe('a link to something the server does not have says so, and asks the ser
     ['language', 'ShowTranslateButton', {}],
     ['language', 'DoNotTranslate', {}],
     ['language', 'ShowTranslateChatButton', {}],
-    ['language', 'ShowTranslateChatButton', manual]
+    ['language', 'ShowTranslateChatButton', manual],
+    ['language/show-button', undefined, auto]
   ])('tg://settings/%s (highlight: %s) opens nothing on a server with %o', async(path, highlight, appConfig) => {
     vi.mocked(openSettingsDeepLink).mockClear();
     await useServer(appConfig, () => mocks.anchors.settings({pathnameParams: path.split('/'), uriParams: {highlight}}));
@@ -296,12 +322,32 @@ describe('a link to something the server does not have says so, and asks the ser
     ['language/do-not-translate', undefined, manual],
     ['language/translate-chats', undefined, whole],
     ['language', 'ShowTranslateChatButton', whole],
+    ['language/translate-chats', undefined, auto],
+    ['language/do-not-translate', undefined, auto],
+    ['language', 'TranslateMessages', auto],
     ['language', undefined, {}]
   ])('tg://settings/%s (highlight: %s) opens on a server with %o, known only once its config is in', async(path, highlight, appConfig) => {
     vi.mocked(openSettingsDeepLink).mockClear();
     await useServer(appConfig, () => mocks.anchors.settings({pathnameParams: path.split('/'), uriParams: {highlight}}));
     expect(featureUnavailable).not.toHaveBeenCalled();
     expect(openSettingsDeepLink).toHaveBeenCalledWith(path, highlight, expect.anything());
+  });
+
+  // * no config is kept yet and the request fails: the screen reports that and offers a retry
+  test.each([
+    ['language/show-button'],
+    ['language/translate-chats'],
+    ['language/do-not-translate'],
+    ['language']
+  ])('tg://settings/%s opens the screen while it is unknown whether the server translates', async(path) => {
+    vi.mocked(openSettingsDeepLink).mockClear();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const previous = rootScope.managers;
+    rootScope.managers = {apiManager: {getAppConfig: () => Promise.reject({type: 'INTERNAL'}), invokeApiCacheable: async(): Promise<unknown[]> => [], clearCache: async() => {}}} as any;
+    await mocks.anchors.settings({pathnameParams: path.split('/'), uriParams: {}});
+    rootScope.managers = previous;
+    expect(featureUnavailable).not.toHaveBeenCalled();
+    expect(openSettingsDeepLink).toHaveBeenCalledWith(path, undefined, expect.anything());
   });
 
   // * the account the link was opened on is gone before the server answers

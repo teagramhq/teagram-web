@@ -5649,8 +5649,6 @@ const lang = {
   'ChecklistReadonlyPersonal': '**%s** has restricted others from marking tasks as done.',
   'ChecklistCheck': 'Check',
   'ChecklistUncheck': 'Uncheck',
-  'ChecklistEditItem': 'Edit Item',
-  'ChecklistDeleteItem': 'Delete Item',
   'ChecklistAllowOthersDone': 'Allow Others to Mark as Done',
   'ChecklistAllowOthersAdd': 'Allow Others to Add Tasks',
   'AllChats': 'All Chats',
