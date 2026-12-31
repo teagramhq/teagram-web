@@ -1071,7 +1071,8 @@ MOUNT_CLASS_TO && (MOUNT_CLASS_TO.I18n = I18n);
 // An edit of the strings, or the version bump every dev-server start writes (watch-lang.js), would otherwise reload
 // every open page of the checkout. This module must stay out of the workers for that: they have no HMR client.
 if(import.meta.hot) {
-  import.meta.hot.accept(['../lang', '../langSign', '../langPackLocalVersion'], ([lang, langSign, version]) => {
+  // `langBoot` is listed for the import of it here; an edit to it reaches the strings as part of `lang`
+  import.meta.hot.accept(['../lang', '../langSign', '../langPackLocalVersion', '../langBoot'], ([lang, langSign, version]) => {
     I18n.applyLocalUpdate({lang: lang as any, langSign: langSign as any, version: version?.default});
   });
 }
