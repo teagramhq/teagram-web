@@ -660,10 +660,6 @@
         color: #fff;
       }
 
-      .show-when {
-        background-color: rgba(255, 255, 255, .2);
-      }
-
       .topic-name-button {
         --primary-color: #fff;
       }
@@ -854,14 +850,8 @@
 
     @include status-leaving-anchor(true);
 
-    .show-when {
-      margin-inline-start: .25rem;
-      cursor: pointer;
-      pointer-events: all;
-    }
-
     // the subtitle lives inside the avatars header, which is pointer-events:
-    // none — opt the topic's forum button back in, like .show-when above
+    // none — opt the topic's forum button back in
     .topic-name-button {
       pointer-events: all;
     }

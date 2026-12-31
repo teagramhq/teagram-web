@@ -5,7 +5,7 @@ import Section from '@components/section';
 import getLinkedCommunityId from '@appManagers/utils/communities/getLinkedCommunityId';
 import numberThousandSplitter from '@helpers/number/numberThousandSplitter';
 import {useChat, usePeer} from '@stores/peers';
-import {BusinessWorkHours, Chat, ChatFull, GeoPoint, HelpTimezonesList, Photo, StoryItem, Document, MessageMedia, Timezone, User, UserFull, UserStatus} from '@layer';
+import {BusinessWorkHours, Chat, ChatFull, GeoPoint, HelpTimezonesList, Photo, StoryItem, Document, MessageMedia, Timezone, User, UserFull} from '@layer';
 import getAudioTitles from '@appManagers/utils/docs/getAudioTitles';
 import {useFullPeer} from '@stores/fullPeers';
 import {appSettings} from '@stores/appSettings';
@@ -29,7 +29,6 @@ import isCollectibleUsername from '@appManagers/utils/peers/isCollectibleUsernam
 import {appState, useAppConfig} from '@stores/appState';
 import {useCommunity, useCommunityFull} from '@stores/communities';
 import detectLanguageForTranslation from '@helpers/detectLanguageForTranslation';
-import usePeerTranslation from '@hooks/usePeerTranslation';
 import getWebFileLocation from '@helpers/getWebFileLocation';
 import CheckboxFieldTsx from '@components/checkboxFieldTsx';
 import {subscribeOn} from '@helpers/solid/subscribeOn';
@@ -158,21 +157,6 @@ function getUsernamesAlso(peerId: PeerId, peer: User.user | Chat.channel, userna
     const i = i18n('UsernameAlso', [join(a, false)]);
     return i;
   }
-}
-
-function getStatusHiddenShow(peerId: PeerId) {
-  const {i18n, showToggleReadDatePopup} = useHotReloadGuard();
-  return (
-    <span
-      class="show-when"
-      ref={attachClickEventRef((e) => {
-        cancelEvent(e);
-        showToggleReadDatePopup(peerId, 'lastSeen');
-      })}
-    >
-      {i18n('StatusHiddenShow')}
-    </span>
-  );
 }
 
 const PeerProfile = (props: {
@@ -407,10 +391,6 @@ PeerProfile.SubtitleRating = () => {
 PeerProfile.SubtitleStatus = () => {
   const context = useContext(PeerProfileContext);
   const {rootScope, appDialogsManager, appImManager, wrapTopicNameButton} = useHotReloadGuard();
-  const needWhen = createMemo(() => {
-    const user = (context.peer as User.user);
-    return !!(user.status as UserStatus.userStatusRecently)?.pFlags?.by_me;
-  });
   const needStatus = createMemo(() => {
     const {peerId, isDialog} = context;
     return !(!peerId || (rootScope.myId === peerId && isDialog)) &&
@@ -496,9 +476,6 @@ PeerProfile.SubtitleStatus = () => {
   return (
     <div class="profile-subtitle-text">
       {status()}
-      <Show when={needWhen()}>
-        {getStatusHiddenShow(context.peerId)}
-      </Show>
     </div>
   );
 };
@@ -1009,9 +986,8 @@ PeerProfile.Location = () => {
 
 PeerProfile.Bio = () => {
   const context = useContext(PeerProfileContext);
-  const {i18n, showPremiumPopup, HotReloadGuard, I18n, wrapRichText, toast} = useHotReloadGuard();
+  const {i18n, HotReloadGuard, I18n, wrapRichText, toast} = useHotReloadGuard();
   const appConfig = useAppConfig();
-  const peerTranslation = usePeerTranslation(context.peerId);
 
   const about = createMemo(() => context.fullPeer?.about);
   const bioLanguagePromise = createMemo(() => detectLanguageForTranslation(about()));
@@ -1054,20 +1030,16 @@ PeerProfile.Bio = () => {
             icon: 'premium_translate',
             text: 'TranslateMessage',
             onClick: async() => {
-              if(!peerTranslation.canTranslate(true)) {
-                showPremiumPopup({feature: 'translations'});
-              } else {
-                const {openTranslatePopup} = await import('@components/popups/translate');
-                openTranslatePopup({
-                  peerId: context.peerId,
-                  textWithEntities: {
-                    _: 'textWithEntities',
-                    text: about(),
-                    entities: []
-                  },
-                  detectedLanguage: await bioLanguagePromise()
-                }, HotReloadGuard);
-              }
+              const {openTranslatePopup} = await import('@components/popups/translate');
+              openTranslatePopup({
+                peerId: context.peerId,
+                textWithEntities: {
+                  _: 'textWithEntities',
+                  text: about(),
+                  entities: []
+                },
+                detectedLanguage: await bioLanguagePromise()
+              }, HotReloadGuard);
             },
             verify: async() => !!(await bioLanguagePromise())
           }]

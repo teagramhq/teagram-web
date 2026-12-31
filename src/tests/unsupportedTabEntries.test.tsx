@@ -10,7 +10,7 @@ const mocks = vi.hoisted(() => {
 });
 
 vi.mock('@lib/rootScope', () => ({default: {myId: 1, managers: {}, addEventListener: vi.fn()}}));
-vi.mock('@lib/apiManagerProxy', () => ({default: {}}));
+vi.mock('@lib/apiManagerProxy', () => ({default: {isPremiumPurchaseBlocked: async() => false}}));
 vi.mock('@lib/appImManager', () => ({default: {}}));
 vi.mock('@components/sidebarLeft', () => ({default: {}}));
 vi.mock('@components/sidebarRight', () => ({default: {}}));
@@ -26,7 +26,6 @@ vi.mock('@components/sidebarLeft/tabs/editFolderInput', () => ({
     }
   }
 }));
-vi.mock('@components/folderTags/folderTagColorSection', () => ({default: (): null => null, getNewFolderTagColor: () => 0}));
 
 import ListenerSetter from '@helpers/listenerSetter';
 import {getMiddleware} from '@helpers/middleware';
@@ -68,7 +67,7 @@ it('Contacts has no button that adds a contact by phone number', () => {
   expect(container.querySelector('.btn-corner, [aria-label="AddContact"]')).toBeNull();
 });
 
-it('a folder has no invite link section', () => {
+it('a folder has no invite link or tag colour section', async() => {
   const container = show(() => <EditFolder />, {
     animationData: new Promise(() => {}),
     initFilter: {
@@ -77,6 +76,8 @@ it('a folder has no invite link section', () => {
     }
   });
 
+  await new Promise((resolve) => setTimeout(resolve, 0));
   expect(container.querySelector('.folder-list')).not.toBeNull();
   expect(container.querySelector('.folder-list-links')).toBeNull();
+  expect(container.textContent).not.toContain('FolderTagColor');
 });

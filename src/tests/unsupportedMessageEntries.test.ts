@@ -1,12 +1,16 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import '@helpers/peerIdPolyfill';
+import {createComponent, render} from 'solid-js/web';
+import {ChecklistBubble} from '@components/chat/bubbles/checklist';
 import ChatContextMenu from '@components/chat/contextMenu';
 import SendMenu from '@components/chat/sendContextMenu';
 import {ChatType} from '@components/chat/chatType';
 import {AppPeersManager} from '@appManagers/appPeersManager';
+import {AppMessagesManager} from '@appManagers/appMessagesManager';
 import rootScope from '@lib/rootScope';
 import {getMiddleware} from '@helpers/middleware';
 import contextMenuController from '@helpers/contextMenuController';
+import {setAppStateSilent} from '@stores/appState';
 
 // * what a message's menu and the send button's menu offer of the things the server cannot do, and keep
 
@@ -19,6 +23,11 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@environment/standalone', () => ({default: false}));
+vi.mock('@stores/appSettings', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@stores/appSettings')>(),
+  useAppSettings: () => [{translations: {showInMenu: true, doNotTranslate: [] as string[]}}]
+}));
+vi.mock('@lib/tinyld/detect', () => ({default: async() => 'fr'}));
 vi.mock('@stores/appState', async(importOriginal) => ({
   ...await importOriginal<typeof import('@stores/appState')>(),
   useIsFrozen: () => false
@@ -137,6 +146,102 @@ describe.each([
   it.each([undefined, true as const])('offers neither to those who may not (pinned: %s)', async(pinned) => {
     expect(await entries(false, pinned)).toEqual({});
   });
+});
+
+it.each([
+  ['off', undefined, false],
+  ['on', 'enabled' as const, true]
+])('Translate Message is offered only while translation is on: %s', async(_, translations, offered) => {
+  setAppStateSilent('appConfig', {translations_manual_enabled: translations} as any);
+  rootScope.myId = (1 as UserId).toPeerId(false);
+  const menu = new ChatContextMenu({type: ChatType.Chat, appConfig: {}} as any, {} as any) as any;
+  Object.assign(menu, {message: {_: 'message', mid: 7, message: 'Bonjour tout le monde', pFlags: {}}});
+  menu.setButtons();
+  menu.messageLanguage = await menu.getMessageLanguage();
+
+  const translate = menu.buttons.find((button: any) => button.text === 'TranslateMessage');
+  expect(!!await translate.verify()).toBe(offered);
+});
+
+it('a checklist that already exists still shows its tasks, and its menu offers no new ones', () => {
+  rootScope.myId = (1 as UserId).toPeerId(false);
+  const text = (text: string) => ({_: 'textWithEntities' as const, text, entities: [] as any[]});
+  const message = {
+    _: 'message', mid: 7, peerId: rootScope.myId, pFlags: {out: true},
+    media: {_: 'messageMediaToDo', todo: {
+      _: 'todoList', pFlags: {others_can_append: true}, title: text('Trip'),
+      list: [{_: 'todoItem', id: 1, title: text('Tickets')}, {_: 'todoItem', id: 2, title: text('Passport')}]
+    }}
+  } as any;
+
+  const root = document.createElement('div');
+  document.body.append(root);
+  const dispose = render(() => createComponent(ChecklistBubble, {out: false, message, chat: {} as any, richTextOptions: {}}), root);
+
+  const tasks = [...root.querySelectorAll('[data-checklist-item-id]')].map((task) => task.textContent);
+  expect(tasks).toEqual(['Tickets', 'Passport']);
+  expect(root.textContent).toContain('Trip');
+  dispose();
+
+  const menu = new ChatContextMenu({type: ChatType.Chat, appConfig: {}} as any, {} as any) as any;
+  Object.assign(menu, {message});
+  menu.setButtons();
+  expect(menu.buttons.map((button: any) => button.text)).not.toContain('ChecklistAddTasks');
+});
+
+it('an old checklist in Saved Messages is not edited from the message menu or a task menu, which keeps Copy', async() => {
+  const self = rootScope.myId = (1 as UserId).toPeerId(false);
+  const text = (text: string) => ({_: 'textWithEntities' as const, text, entities: [] as any[]});
+  const item = {_: 'todoItem', id: 1, title: text('Tickets')};
+  const message = {
+    _: 'message', mid: 7, peerId: self, fromId: self, peer_id: {_: 'peerUser', user_id: 1}, date: 1, pFlags: {out: true},
+    media: {_: 'messageMediaToDo', todo: {_: 'todoList', pFlags: {others_can_append: true}, title: text('Trip'), list: [item]}}
+  } as any;
+  const messagesManager = Object.assign(Object.create(AppMessagesManager.prototype), {
+    appUsersManager: {getSelf: () => ({id: 1})},
+    appPeersManager: new AppPeersManager(),
+    canMessageBeEdited: () => true
+  });
+  const managers = {appMessagesManager: messagesManager, rootScope: {myId: self}};
+  rootScope.managers = managers as any;
+  const menu = new ChatContextMenu({type: ChatType.Chat, appConfig: {}, input: {messageInput: {}}} as any, managers as any) as any;
+  Object.assign(menu, {message, checklistItem: {item, completion: undefined}});
+  menu.setButtons();
+
+  for(const name of ['Edit', 'MediaViewer.Context.Edit']) {
+    for(const button of menu.buttons.filter((button: any) => button.text === name)) {
+      expect(!!await button.verify()).toBe(false);
+    }
+  }
+  expect(await messagesManager.canEditMessage(message, 'text')).toBe(false);
+
+  const submenu: HTMLElement = await menu.createChecklistItemSubmenu({middleware: () => true});
+  expect([...submenu.children].map((button) => button.textContent)).toEqual(['Copy']);
+});
+
+it('the menu of a message whose read time is hidden from me offers no way to see it', async() => {
+  rootScope.myId = (1 as UserId).toPeerId(false);
+  const peerId = (2 as UserId).toPeerId(false);
+  const getOutboxReadDate = vi.fn(async() => Promise.reject({type: 'YOUR_PRIVACY_RESTRICTED'}));
+  const managers = {appMessagesManager: {getOutboxReadDate, getGroupsFirstMessage: async(message: any) => message}};
+  const menu = new ChatContextMenu({type: ChatType.Chat, peerId, selection: {isSelecting: false}} as any, managers as any) as any;
+  let views: any;
+  Object.assign(menu, {
+    message: {_: 'message', mid: 7, peerId, pFlags: {out: true}},
+    peerId,
+    filterButtons: async(buttons: any[]) => {
+      views = buttons.find((button) => button.localName === 'views');
+      views.textElement = document.createElement('span');
+      return [views];
+    }
+  });
+  await menu.init();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  expect(getOutboxReadDate).toHaveBeenCalled();
+  expect(mocks.menu.contains(views.element)).toBe(false);
+  expect(mocks.menu.textContent).not.toContain('PmReadShowWhen');
+  expect(views.textElement.querySelector('.show-when')).toBeNull();
 });
 
 it('the menu of a tag on an old saved message says the server does not have the feature, and does not open', () => {

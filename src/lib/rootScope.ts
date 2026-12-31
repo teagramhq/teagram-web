@@ -144,10 +144,8 @@ export type BroadcastEvents = {
 
   'stickers_installed': StickerSet.stickerSet,
   'stickers_deleted': StickerSet.stickerSet,
-  'stickers_updated': {type: 'recent' | 'faved', stickers: MyDocument[]},
   'stickers_top': Long,
   'stickers_order': {type: 'masks' | 'emojis' | 'stickers', order: Long[]},
-  'sticker_updated': {type: 'recent' | 'faved', document: MyDocument, faved: boolean, limitReached?: boolean},
 
   'gifs_updated': MyDocument[],
   'gif_updated': {document: MyDocument, saved: boolean, limitReached?: boolean},
@@ -215,7 +213,6 @@ export type BroadcastEvents = {
 
   'rtmp_call_update': RtmpCallInstance,
 
-  'quick_reaction': Reaction,
 
   'service_notification': Update.updateServiceNotification,
 

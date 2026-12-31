@@ -27,14 +27,13 @@ import findAndSplice from '@helpers/array/findAndSplice';
 import findAndSpliceAll from '@helpers/array/findAndSpliceAll';
 import positionElementByIndex from '@helpers/dom/positionElementByIndex';
 import showStickersPopup from '@components/popups/stickers';
-import {hideToast, toastNew} from '@components/toast';
+import {toastNew} from '@components/toast';
 import safeAssign from '@helpers/object/safeAssign';
 import liteMode from '@helpers/liteMode';
 import CustomEmojiElement from '@lib/customEmoji/element';
 import {CustomEmojiRendererElement} from '@lib/customEmoji/renderer';
 import Icon from '@components/icon';
 import {NULL_PEER_ID} from '@appManagers/constants';
-import anchorCallback from '@helpers/dom/anchorCallback';
 import apiManagerProxy from '@lib/apiManagerProxy';
 import findUpAsChild from '@helpers/dom/findUpAsChild';
 import {onCleanup} from 'solid-js';
@@ -1262,14 +1261,7 @@ export default class EmojiTab extends EmoticonsTabC<EmojiTabCategory, {emojis: A
       !this.canUsePremiumEmojiAlways
     ) {
       if(showToast) {
-        const a = anchorCallback(() => {
-          hideToast();
-          hotReloadGuard.appImManager.openPremiumBot();
-        });
-        toastNew({
-          langPackKey: 'CustomEmoji.PremiumAlert',
-          langPackArguments: [a]
-        });
+        hotReloadGuard.showPremiumPopup();
       }
 
       return false;

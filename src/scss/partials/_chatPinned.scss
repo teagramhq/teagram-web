@@ -757,11 +757,10 @@
 }
 
 .pinned-actions {
-  // The join-request line and the emoji-status note both wrap, so the plate measures
-  // itself; a plain row of buttons still keeps the usual plate height.
+  // The join-request line wraps, so the plate measures itself; a plain row of buttons
+  // still keeps the usual plate height.
   --container-height: auto;
   min-height: var(--pinned-container-height);
-  // a column: the buttons keep their own row, the note goes under it
   flex-direction: column;
   gap: .25rem;
   opacity: 1;
@@ -1143,10 +1142,8 @@
   }
 }
 
-// Explanatory line inside a plate: the fee notice above its button, the emoji-status
-// note below the contact-status buttons.
-.pinned-remove-fee-text,
-.pinned-actions-text {
+// Explanatory line inside a plate: the fee notice above its button.
+.pinned-remove-fee-text {
   font-size: var(--font-size-14);
   text-align: center;
   color: var(--secondary-text-color);

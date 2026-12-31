@@ -15,6 +15,7 @@ import {getSettingsLink} from '@lib/settingsSearch/link';
 import {getRecentSettingsSearch, removeRecentSettingsSearch} from '@lib/settingsSearch/recent';
 import {settingsSearchVersion} from '@lib/settingsSearch/registry';
 import {useAppConfig} from '@stores/appState';
+import {isTranslationControlMissing, useLanguageScreenOffered} from '@lib/languageScreen';
 
 if(import.meta.hot) import.meta.hot.accept();
 
@@ -83,10 +84,29 @@ const SettingsSearchResults = (props: {
     return kept.concat(recent.filter((id) => !kept.includes(id)));
   }, []);
 
+  const isLanguageOffered = useLanguageScreenOffered();
+
+  /** A result leads to nothing where its screen or row is not built */
+  const isOffered = (item: SettingsSearchItem) => {
+    if(item.id === 'AppSettingsTab:Teagram.Invite.Title') {
+      return !!appConfig?.user_invites_enabled;
+    }
+
+    if(item.sectionId === 'AppLanguageTab' && item.anchorLangKey) {
+      return !isTranslationControlMissing(item.anchorLangKey);
+    }
+
+    if(item.sectionId === 'AppLanguageTab' || item.titleLangKey === 'AccountSettings.Language' || item.titleLangKey === 'LanguageName') {
+      return isLanguageOffered();
+    }
+
+    return true;
+  };
+
   const items = createMemo(() => {
     settingsSearchVersion(); // re-run when the index is rebuilt (hot reload, language change)
     const results = query() ? searchSettings(query()) : getSettingsSearchSuggestions(recentIds());
-    return appConfig?.user_invites_enabled ? results : results.filter((item) => item.id !== 'AppSettingsTab:Teagram.Invite.Title');
+    return results.filter(isOffered);
   });
 
   return (

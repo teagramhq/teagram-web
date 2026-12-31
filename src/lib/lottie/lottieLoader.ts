@@ -50,8 +50,6 @@ export type LottieAssetName =
   | 'ReactionGeneric'
   | 'StatsEmoji'
   | 'Congratulations'
-  | 'large_lastseen'
-  | 'large_readtime'
   | 'StarReaction'
   | 'StarReactionAppear'
   | 'StarReactionSelect'

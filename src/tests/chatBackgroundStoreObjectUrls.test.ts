@@ -120,33 +120,4 @@ describe('ChatBackgroundStore object URL ownership', () => {
       size: blob.size
     });
   });
-
-  it('preloads wallpapers in parallel without materializing URLs', async() => {
-    const downloadMediaVoid = vi.fn(() => new Promise<void>(() => {}));
-    const wallPapers = [
-      {_: 'wallPaper', slug: 'first', document: {_: 'document', id: '1'}},
-      {_: 'wallPaper', slug: 'second', document: {_: 'document', id: '2'}}
-    ] as any[];
-    const managers = {
-      appThemesManager: {getWallPapers: vi.fn().mockResolvedValue(wallPapers)}
-    } as any;
-
-    await ChatBackgroundStore.preloadWallPapers(managers, {downloadMediaVoid} as any);
-
-    expect(downloadMediaVoid).toHaveBeenCalledTimes(2);
-    expect(ChatBackgroundStore.getCachedWallPapers()).toBe(wallPapers);
-    expect(mocks.createSharedObjectURL).not.toHaveBeenCalled();
-    expect(mocks.setSharedObjectURL).not.toHaveBeenCalled();
-  });
-
-  it('keeps the cached wallpaper list to the account it was loaded for', () => {
-    const wallPapers = [{_: 'wallPaper', slug: 'uploaded', document: {_: 'document', id: '3'}}] as any[];
-    ChatBackgroundStore.setCachedWallPapers(wallPapers);
-
-    mocks.currentAccount = 1;
-    expect(ChatBackgroundStore.getCachedWallPapers()).toBeUndefined();
-
-    mocks.currentAccount = 2;
-    expect(ChatBackgroundStore.getCachedWallPapers()).toBe(wallPapers);
-  });
 });

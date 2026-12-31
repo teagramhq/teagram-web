@@ -17,10 +17,7 @@ test.use({viewport: {width: 480, height: 480}});
 
 const CUBIGATOR = 'Cubigator2.json';   // the most reliable reproducer - hammered hardest
 const REPS = 14;                        // repetitions per sticker (the blink is intermittent)
-// real thumb-path stickers. NB: large_lastseen/large_readtime are intentionally excluded - they are
-// asset UI animations (loadAnimationAsAsset, in toggleReadDate), never wrapped with a thumb, so
-// driving them through stickerAppearance tests a scenario that can't occur. The render spec still
-// covers that they render.
+// real thumb-path stickers
 const OTHERS = ['UtyanBirthday.json', 'Cake.json', 'jolly_roger.json', 'key.json'];
 
 type FrameClass = {t: number, magenta: number, blue: number, other: number};
