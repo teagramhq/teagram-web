@@ -50,6 +50,14 @@ export const A11Y_ONLY_ENTRIES = new Set([
   'AppGeneralSettingsTab:GeneralSettings.IncreaseContrast'
 ]);
 
+/**
+ * Rows a tab renders only for what this server never sends, such as a connected bot. Their results
+ * would open a screen that does not have them.
+ */
+export const UNSERVED_ENTRIES = new Set([
+  'AppActiveSessionsTab:ChatAutomation.Session'
+]);
+
 type SectionOpener = (slider: SidebarSlider, middleware?: Middleware) => Promise<SliderSuperTab> | SliderSuperTab;
 
 const getConstructor = (sectionId: string) => {

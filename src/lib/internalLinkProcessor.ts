@@ -1,3 +1,4 @@
+import {getAccountSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
 import type AppMediaViewerBase from '@components/mediaViewer/base';
 import {createPaymentPopup} from '@components/popups/payment';
 import showPeerPopup from '@components/popups/peer';
@@ -838,15 +839,21 @@ export class InternalLinkProcessor {
           return showFeatureUnavailableToast();
         }
 
+        // * what the link opens, and what it says, is for the account it was opened on
+        const session = getAccountSession();
+
         // Every section the settings search indexes is addressable — see
         // @lib/settingsSearch/link. Imported lazily to keep the index out of
         // the startup bundle.
         const openSettingsPath = () => {
           return import('@lib/settingsSearch/navigate').then(async({openSettingsDeepLink}) => {
-            if(!await openSettingsDeepLink(path, uriParams.highlight, appSidebarLeft)) {
+            if(isSessionLeaving(session)) return;
+            if(!await openSettingsDeepLink(path, uriParams.highlight, appSidebarLeft) && !isSessionLeaving(session)) {
               showUnsupportedLinkToast();
             }
           }).catch((err) => {
+            // * a switch of account drops the requests of the one left
+            if(isSessionLeaving(session)) return;
             console.error('settings link failed', path, err);
             showUnsupportedLinkToast();
           });

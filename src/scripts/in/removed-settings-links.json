@@ -42,6 +42,7 @@
   "appearance/stickers-and-emoji?highlight=DoubleTapSetting",
   "appearance/wallpapers?highlight=ChatBackground.Blur",
   "appearance/wallpapers?highlight=ChatBackground.UploadWallpaper",
+  "devices?highlight=ChatAutomation.Session",
   "edit?highlight=BusinessHours",
   "edit?highlight=BusinessHoursProfileFullOpen",
   "edit?highlight=BusinessLocation",

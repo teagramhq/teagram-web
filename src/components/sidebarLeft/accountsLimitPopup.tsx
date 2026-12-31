@@ -6,7 +6,7 @@ export default function showAccountsLimitPopup() {
   const [show, setShow] = createSignal(true);
 
   createPopup(() => (
-    <PopupElement class="accounts-limit-popup" closable>
+    <PopupElement class="accounts-limit-popup" closable show={show()}>
       <PopupElement.Header>
         <PopupElement.Title title="LimitReached" />
       </PopupElement.Header>

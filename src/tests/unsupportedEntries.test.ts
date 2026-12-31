@@ -343,6 +343,7 @@ describe('a link to something the server does not have says so, and asks the ser
     ['Folders: show folder tags', 'folders/show-tags'],
     ['Folders: show folder tags', 'folders?highlight=FolderShowTags'],
     ['Premium', 'premium'],
+    ['Premium: Business', 'devices?highlight=ChatAutomation.Session'],
     ['Premium: Business', 'edit?highlight=TelegramBusiness'],
     ['Premium: Business', 'edit?highlight=BusinessHours'],
     ['Premium: Business', 'edit?highlight=BusinessHoursProfileFullOpen'],
@@ -439,6 +440,36 @@ describe('a link to something the server does not have says so, and asks the ser
     vi.mocked(openSettingsDeepLink).mockRejectedValueOnce(new Error('chunk unavailable'));
     await useServer(appConfig ?? {}, () => mocks.anchors.settings({pathnameParams: [path], uriParams: {}}));
     await vi.waitFor(() => expect(toastNew).toHaveBeenCalledWith({langPackKey: 'Link.NotSupported'}));
+  });
+
+  // * the tab switches accounts while the link waits for what its screen needs
+  test.each([
+    ['its requests are dropped', (opened: any) => opened.reject({type: 'MIDDLEWARE'}), () => setCurrentAccount(2)],
+    ['the screen is not found', (opened: any) => opened.resolve(false), () => setAccountSwitchingTo(2)]
+  ])('tg://settings/devices says nothing to the next account: %s', async(_, settle, leave) => {
+    vi.mocked(toastNew).mockClear();
+    const opened = deferredPromise<boolean>();
+    vi.mocked(openSettingsDeepLink).mockClear().mockReturnValueOnce(opened);
+    const done = mocks.anchors.settings({pathnameParams: ['devices'], uriParams: {}});
+    await vi.waitFor(() => expect(openSettingsDeepLink).toHaveBeenCalled());
+
+    leave();
+    settle(opened);
+    await done;
+
+    setAccountSwitchingTo(undefined);
+    setCurrentAccount(1);
+    expect(toastNew).not.toHaveBeenCalled();
+  });
+
+  test('tg://settings/devices opens nothing once the tab has left the account', async() => {
+    vi.mocked(openSettingsDeepLink).mockClear();
+    const done = mocks.anchors.settings({pathnameParams: ['devices'], uriParams: {}});
+    setCurrentAccount(2);
+    await done;
+
+    setCurrentAccount(1);
+    expect(openSettingsDeepLink).not.toHaveBeenCalled();
   });
 
   // * a rejection can carry no value
