@@ -179,7 +179,7 @@ test('retries only after a keyboard accessible action and restores QR loading', 
   await page.evaluate(() => window.qrFixture?.completePendingToken());
   await expect(page.locator('#qr-fixture-root canvas')).toHaveCount(1);
   await expect(page.getByText('Log in by QR Code', {exact: true})).toBeVisible();
-  await expect(page.getByText('Scan with Telegram app on your phone', {exact: true})).toBeVisible();
+  await expect(page.getByText('Scan with Teagram app on your phone', {exact: true})).toBeVisible();
   await expectNoUnexpectedCalls(page, [...BASE_MANAGER_CALLS, 'timeManager.getServerTimeOffset']);
   await expectNormalConfinement(page, context, traffic);
 });
@@ -190,8 +190,8 @@ test('keeps token loading controllable and the username escape keyboard accessib
   await waitForFixtureMount(page);
 
   await expect(page.getByText('Log in by QR Code', {exact: true})).toBeVisible();
-  await expect(page.getByText('Scan with Telegram app on your phone', {exact: true})).toBeVisible();
-  await expect(page.getByText('Open Telegram on your phone', {exact: true})).toBeVisible();
+  await expect(page.getByText('Scan with Teagram app on your phone', {exact: true})).toBeVisible();
+  await expect(page.getByText('Open Teagram on your phone', {exact: true})).toBeVisible();
   await expect(page.locator('#qr-fixture-root')).toHaveAttribute(
     'data-qr-fixture-marker',
     'TWEB_QR_FIXTURE_DEV_ONLY_SENTINEL_6D9B42E1'

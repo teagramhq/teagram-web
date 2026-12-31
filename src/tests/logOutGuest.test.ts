@@ -13,7 +13,8 @@ const mocks = vi.hoisted(() => {
     session: {accountNumber: 1, ended: false},
     userIds: {1: 42, 2: 43} as Record<number, number>,
     guestCredentials: ['guest-B'] as string[],
-    accountReads: [] as {accountNumber: number, fresh?: boolean}[]
+    accountReads: [] as {accountNumber: number, fresh?: boolean}[],
+    isGuest: vi.fn()
   };
 });
 
@@ -33,6 +34,7 @@ vi.mock('@lib/accounts/accountController', () => ({
     }
   }
 }));
+vi.mock('@lib/currentGuestAccountSnapshotIdentity', () => ({isCurrentAccountGuest: mocks.isGuest}));
 vi.mock('@lib/rootScope', () => ({default: {myId: 42, managers: {apiManager: {logOut: mocks.logOut}}}}));
 vi.mock('@lib/guestAccountLifecycle', () => {
   mocks.lifecycleImportCount++;
@@ -40,6 +42,7 @@ vi.mock('@lib/guestAccountLifecycle', () => {
 });
 
 import showLogOutPopup from '@components/popups/logOut';
+import lang from '@/lang';
 
 describe('guest sign-out confirmation', () => {
   beforeEach(() => {
@@ -53,6 +56,7 @@ describe('guest sign-out confirmation', () => {
     mocks.userIds[1] = 42;
     mocks.guestCredentials = ['guest-B'];
     mocks.accountReads = [];
+    mocks.isGuest.mockReset().mockResolvedValue(true);
   });
 
   it('loads the guest lifecycle only after sign-out confirmation', async() => {
@@ -66,11 +70,37 @@ describe('guest sign-out confirmation', () => {
   it('warns before signing out and uses the guest lifecycle after confirmation', async() => {
     showLogOutPopup();
 
-    expect(mocks.confirmationPopup).toHaveBeenCalledWith(expect.objectContaining({
+    await vi.waitFor(() => expect(mocks.confirmationPopup).toHaveBeenCalledWith(expect.objectContaining({
       descriptionLangKey: 'Teagram.Guest.SignOutWarning'
-    }));
+    })));
+    expect(mocks.isGuest).toHaveBeenCalledWith(42);
     await vi.waitFor(() => expect(mocks.forgetGuest).toHaveBeenCalledOnce());
     expect(mocks.logOut).not.toHaveBeenCalled();
+  });
+
+  it('asks an account not known to be a guest without a word about guests', async() => {
+    mocks.isGuest.mockResolvedValueOnce(false);
+
+    showLogOutPopup();
+
+    await vi.waitFor(() => expect(mocks.confirmationPopup).toHaveBeenCalledWith(expect.objectContaining({
+      descriptionLangKey: 'LogOut.Description'
+    })));
+    expect(lang['LogOut.Description']).not.toMatch(/guest/i);
+  });
+
+  it('asks and signs out nothing when it cannot tell whether the account is a guest', async() => {
+    const error = new Error('storage unavailable');
+    mocks.isGuest.mockRejectedValueOnce(error);
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    showLogOutPopup();
+
+    await vi.waitFor(() => expect(mocks.toastNew).toHaveBeenCalledWith({langPackKey: 'Teagram.SignOutFailed'}));
+    expect(mocks.confirmationPopup).not.toHaveBeenCalled();
+    expect(mocks.forgetGuest).not.toHaveBeenCalled();
+    expect(mocks.logOut).not.toHaveBeenCalled();
+    consoleError.mockRestore();
   });
 
   it('uses regular sign-out when the current account is not a saved guest', async() => {

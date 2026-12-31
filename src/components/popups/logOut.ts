@@ -6,6 +6,7 @@ import type {GuestAccountManagers, GuestAccountSession} from '@lib/guestAccountL
 import {logger} from '@lib/logger';
 import {getAccountSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
 import AccountController from '@lib/accounts/accountController';
+import {isCurrentAccountGuest} from '@lib/currentGuestAccountSnapshotIdentity';
 
 const log = logger('LogOutPopup');
 
@@ -32,9 +33,9 @@ export default function showLogOutPopup() {
     log.error('Could not verify the account to sign out of', error);
     return undefined;
   });
-  return confirmationPopup({
+  return isCurrentAccountGuest(displayedUserId).then((isGuest) => confirmationPopup({
     titleLangKey: 'LogOut',
-    descriptionLangKey: 'Teagram.Guest.SignOutWarning',
+    descriptionLangKey: isGuest ? 'Teagram.Guest.SignOutWarning' : 'LogOut.Description',
     button: {
       langKey: 'LogOut',
       isDanger: true
@@ -66,5 +67,9 @@ export default function showLogOutPopup() {
       log.error('Could not sign out of the guest account', error);
       toastNew({langPackKey: 'Teagram.Guest.SignOutFailed'});
     }
-  }, (): undefined => undefined);
+  }, (): undefined => undefined), (error) => {
+    // * without knowing whether it is a guest, which decides the warning, nothing is signed out
+    log.error('Could not tell whether the account is a guest', error);
+    toastNew({langPackKey: 'Teagram.SignOutFailed'});
+  });
 }

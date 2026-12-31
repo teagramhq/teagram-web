@@ -343,7 +343,7 @@
 "ChatList.Menu.SwitchTo.A.Passcode" = "To switch to the A version, disable your local passcode first.";
 "ChatList.SharedFolder.Title" = "**You can join %s**";
 "ChatList.SharedFolder.Subtitle" = "Click here to view them";
-"ClientPip.PlaceholderTitle" = "Telegram is in Picture-in-Picture";
+"ClientPip.PlaceholderTitle" = "Teagram is in Picture-in-Picture";
 "ClientPip.PlaceholderDescription" = "Switch back to this tab to bring it here, or use the button below.";
 "ClientPip.ReturnToTab" = "Return to tab";
 "ClientPip.FullscreenHint" = "Return to the tab to enter fullscreen";
@@ -360,9 +360,9 @@
 "Contacts.Count_one" = "%d contact";
 "Contacts.Count_other" = "%d contacts";
 "Deactivated.Title" = "Too many tabs...";
-"Deactivated.Subtitle" = "Telegram supports only one active tab with the app.\nClick anywhere to continue using this tab.";
+"Deactivated.Subtitle" = "Teagram supports only one active tab with the app.\nClick anywhere to continue using this tab.";
 "Deactivated.Version.Title" = "WebK has updated...";
-"Deactivated.Version.Subtitle" = "Another tab is running a newer version of Telegram.\nClick anywhere to reload this tab.";
+"Deactivated.Version.Subtitle" = "Another tab is running a newer version of Teagram.\nClick anywhere to reload this tab.";
 "Deactivated.OtherClient.Title" = "App is inactive...";
 "Deactivated.OtherClient.Subtitle" = "Another app is running.\nClick anywhere to continue using this app.";
 "Discussion.Set.PrivateChannel" = "Any member of this group will be able to see messages in the channel.";
@@ -435,7 +435,7 @@
 "Notifications.Offline" = "Show offline notifications";
 "Notifications.Sound.Section" = "Sound";
 "Notifications.Sound.Effects" = "Sound Effects";
-"Notifications.Default" = "Give Telegram permission to send notifications. You may need to refresh the page to see the changes.";
+"Notifications.Default" = "Give Teagram permission to send notifications. You may need to refresh the page to see the changes.";
 "Notifications.Enable" = "Enable Notifications";
 "Notifications.Restricted" = "You have restricted notifications. Reset permission in your browser and try again.";
 "Suggestion.Notifications" = "Never miss a message! %s";
@@ -463,7 +463,7 @@
 "UnconfirmedAuthDeniedTitle_one" = "New Login Prevented";
 "UnconfirmedAuthDeniedTitle_other" = "New Logins Prevented";
 "UnconfirmedAuthDeniedMessageSingle" = "We have terminated the login attempt from %s.";
-"UnconfirmedAuthDeniedWarning" = "Never send your login code to anyone or you can lose your Telegram account!";
+"UnconfirmedAuthDeniedWarning" = "Never send your login code to anyone or you can lose your Teagram account!";
 "UnconfirmedAuthDeniedButton" = "Got it";
 "NewPrivateChat" = "New Private Chat";
 "NewPoll.OptionLabel" = "Option %d";
@@ -473,10 +473,10 @@
 "Message.Context.Selection.Forward" = "Forward selected";
 "Message.Context.Selection.Download" = "Download selected";
 "Message.Context.Selection.SendNow" = "Send selected now";
-"Message.Unsupported.Desktop" = "__This message is currently not supported on Telegram Web. Try [getdesktop.telegram.org](https://getdesktop.telegram.org/)__";
-"Message.Unsupported.Mobile" = "__This message is currently not supported on Telegram Web. Try [telegram.org/dl](https://telegram.org/dl/)__";
+"Message.Unsupported.Desktop" = "__This message is currently not supported on Teagram Web. Try [Teagram for Mac](https://teagram.io)__";
+"Message.Unsupported.Mobile" = "__This message is currently not supported on Teagram Web. Try [Teagram for Mac](https://teagram.io)__";
 "UnsupportedMessageTitle" = "Unsupported Message";
-"UnsupportedMessageMessage" = "Update Telegram to view this message";
+"UnsupportedMessageMessage" = "Update Teagram to view this message";
 "RichMessage.Error.TooLong" = "This rich text message is too long (%1$d of %2$d characters).";
 "RichMessage.Error.TooManyBlocks" = "This rich text message has too many blocks (%1$d of %2$d).";
 "RichMessage.Error.TooDeep" = "This rich text message is nested too deeply (%1$d of %2$d levels).";
@@ -522,7 +522,7 @@
 "Link.Available" = "Link is available";
 "Link.Taken" = "Link is already taken";
 "Link.Invalid" = "Link is invalid";
-"Link.NotSupported" = "This link is not supported on Telegram Web.";
+"Link.NotSupported" = "This link is not supported on Teagram Web.";
 "LiteMode.Key.chat.Title" = "Chat Animations";
 "LiteMode.Key.chat_background.Title" = "Wallpaper rotation";
 "LiteMode.Key.chat_spoilers.Title" = "Animated spoiler effect";
@@ -567,8 +567,8 @@
 "PushNotification.Action.Mute1d.Mobile" = "Mute for 1 day";
 "PushNotification.Action.Settings.Mobile" = "Alerts settings";
 "PushNotification.Message.NoPreview" = "You have a new message";
-"PushNotification.Message.Refreshing" = "Telegram is syncing in the background...";
-"LogOut.Description" = "Are you sure you want to log out?\n\nNote that you can seamlessly use Telegram on all your devices at once.";
+"PushNotification.Message.Refreshing" = "Teagram is syncing in the background...";
+"LogOut.Description" = "Are you sure you want to log out?\n\nNote that you can seamlessly use Teagram on all your devices at once.";
 "VoiceChat.DiscussionGroup" = "discussion group";
 "PaymentInfo.CVV" = "CVV Code";
 "PaymentInfo.Card.Title" = "Enter your card information";
@@ -578,9 +578,9 @@
 "PaymentCard.Error.Incomplete" = "Incomplete card number";
 "LimitReached.Ok" = "OK, GOT IT";
 "Username.Purchase" = "**This username is already taken.** However, it is currently available for purchase. [Learn more…]()";
-"Video.Unsupported.Desktop" = "__Unfortunately, this video can't be played on Telegram Web. Try opening it with our [desktop app](https://getdesktop.telegram.org/) instead.__";
-"Video.Unsupported.Mobile" = "__Unfortunately, this video can't be played on Telegram Web. Try opening it with our [mobile app](https://telegram.org/dl/) instead.__";
-"Story.Unsupported" = "This story is not supported on Telegram Web yet. Try opening it in another Telegram app.";
+"Video.Unsupported.Desktop" = "__Unfortunately, this video can't be played on Teagram Web. Try opening it with [Teagram for Mac](https://teagram.io) instead.__";
+"Video.Unsupported.Mobile" = "__Unfortunately, this video can't be played on Teagram Web. Try opening it with [Teagram for Mac](https://teagram.io) instead.__";
+"Story.Unsupported" = "This story is not supported on Teagram Web yet. Try opening it in [Teagram for Mac](https://teagram.io).";
 "Error.RequestPeer.NoRights.Channel" = "Sorry, you can't add bots to this channel.";
 "Error.RequestPeer.NoRights.Group" = "Sorry, you are not allowed to add bots to this group.";
 "JustArgument" = "%@";
@@ -1309,10 +1309,10 @@
 "Frozen.Appeal.Subtitle" = "Appeal via %s before %s, or your account will be deleted.";
 "Frozen.Button" = "SUBMIT AN APPEAL";
 "Frozen.Ok" = "UNDERSTOOD";
-"Verified.Bot" = "This bot is verified as official by the representatives of Telegram.";
-"Verified.Channel" = "This channel was verified by Telegram.";
-"Verified.Group" = "This group was verified by Telegram.";
-"ProfileUnofficialSecurityRisk" = "%1$s uses an unofficial Telegram client — messages to this user may be less secure.";
+"Verified.Bot" = "This bot is verified as official by the representatives of Teagram.";
+"Verified.Channel" = "This channel was verified by Teagram.";
+"Verified.Group" = "This group was verified by Teagram.";
+"ProfileUnofficialSecurityRisk" = "%1$s uses an unofficial Teagram client — messages to this user may be less secure.";
 "WebPage.InstantView" = "INSTANT VIEW";
 "InstantView.WrongLayout" = "Wrong layout?";
 "InstantView.Media.Url" = "Click to open the link:";
@@ -1611,7 +1611,7 @@
 "MarkAsUnread" = "Mark as unread";
 "MarkAsRead" = "Mark as read";
 "MarkAllAsRead" = "Mark all as read";
-"ContactJoined" = "Contact joined Telegram";
+"ContactJoined" = "Contact joined Teagram";
 "Loading" = "Loading...";
 "Unblock" = "Unblock";
 "BlockedUsers" = "Blocked Users";
@@ -1629,8 +1629,8 @@
 "PrivacyPhone" = "Phone Number";
 "PrivacyPhoneTitle" = "Who can see my phone number?";
 "PrivacyPhoneTitle2" = "Who can find me by my number?";
-"PrivacyPhoneInfo" = "Users who have your number saved in their contacts will also see it on Telegram.";
-"PrivacyPhoneInfo3" = "Users who add your number to their contacts will see it on Telegram only if they are your contacts.";
+"PrivacyPhoneInfo" = "Users who have your number saved in their contacts will also see it on Teagram.";
+"PrivacyPhoneInfo3" = "Users who add your number to their contacts will see it on Teagram only if they are your contacts.";
 "PrivacyProfilePhoto" = "Profile Photos";
 "PrivacyProfilePhotoTitle" = "Who can see my profile photos?";
 "PrivacyP2PHeader" = "Peer-to-Peer";
@@ -1732,7 +1732,7 @@
 "UserBio" = "Bio";
 "Username" = "Username";
 "UsernameAlso" = "also %1$s";
-"UsernameHelp" = "You can choose a username on **Telegram**. If you do, people will be able to find you by this username and contact you without needing your phone number.\n\nYou can use **a–z**, **0–9** and underscores. Minimum length is **5** characters.";
+"UsernameHelp" = "You can choose a username on **Teagram**. If you do, people will be able to find you by this username and contact you without needing your phone number.\n\nYou can use **a–z**, **0–9** and underscores. Minimum length is **5** characters.";
 "Phone" = "Phone";
 "Notifications" = "Notifications";
 "AreYouSureDeleteContact" = "Are you sure you want to delete this contact?";
@@ -1852,7 +1852,7 @@
 "Continue" = "Continue";
 "YourEmailSkip" = "Skip";
 "YourEmailSkipWarning" = "Warning";
-"YourEmailSkipWarningText" = "No, seriously.\n\nIf you forget your password, you will lose access to your Telegram account. There will be no way to restore it.";
+"YourEmailSkipWarningText" = "No, seriously.\n\nIf you forget your password, you will lose access to your Teagram account. There will be no way to restore it.";
 "TurnPasswordOffQuestionTitle" = "Disable password";
 "TurnPasswordOffQuestion" = "Are you sure you want to disable your password?";
 "Disable" = "Disable";
@@ -1871,7 +1871,6 @@
 "Stickers_one" = "%1$d sticker";
 "Stickers_other" = "%1$d stickers";
 "HidAccount" = "The account was hidden by the user";
-"TelegramFeatures" = "Telegram Features";
 "SetColor" = "Set a color";
 "Open" = "Open";
 "OpenUrlTitle" = "Open Link";
@@ -1925,7 +1924,7 @@
 "GuestChatFor" = "for";
 "BotCantReadChatTooltip" = "This bot can't read the chat — only the message where it was mentioned.";
 "InviteExpired" = "This invite link has expired.";
-"NoUsernameFound" = "There is no Telegram account with this username.";
+"NoUsernameFound" = "There is no Teagram account with this username.";
 "PrivacyDeleteCloudDrafts" = "Delete All Cloud Drafts";
 "AreYouSureClearDraftsTitle" = "Delete cloud drafts";
 "AreYouSureClearDrafts" = "Are you sure you want to delete all cloud drafts?";
@@ -1957,7 +1956,7 @@
 "AddOneMemberForwardMessages" = "Show the last 100 messages to **%1$s**";
 "PinToTopLimitReached2" = "Sorry, you can only pin %1$s to the top in the main list. More chats can be pinned in Chat Folders and your Archive.";
 "FiltersSetupPinAlert" = "Set Up Folders";
-"AppName" = "Telegram";
+"AppName" = "Teagram";
 "OK" = "OK";
 "PinFolderLimitReached" = "Sorry, you can't pin any more chats to the top.";
 "Send" = "Send";
@@ -2055,7 +2054,7 @@
 "RestrictSavingContentInfoGroup" = "Members won't be able to copy, save or forward content from this group.";
 "RestrictSavingContentInfoChannel" = "Subscribers won't be able to copy, save or forward content from this channel.";
 "ClearOtherSessionsHelp" = "Logs out all devices except for this one.";
-"SessionsListInfo" = "The official Telegram app is available for Android, iPhone, iPad, Windows, macOS and Linux.";
+"SessionsListInfo" = "The official Teagram apps are Teagram Web and Teagram for Mac. Get them at [teagram.io](https://teagram.io).";
 "SponsoredMessage" = "ad";
 "OpenChannelPost" = "VIEW POST";
 "FilterNameHint" = "Folder name";
@@ -2067,7 +2066,7 @@
 "ShareYouLocationTitle" = "Share your location?";
 "ShareYouLocationInfo" = "This will send your current location to the bot.";
 "ShareYouLocationUnable" = "App was unable to determine your current location";
-"AreYouSureShareMyContactInfoBot" = "The bot will know your phone number. This can be useful for integration with other services.\n\n⚠️ Warning! Never enter your Telegram login codes in mini apps.";
+"AreYouSureShareMyContactInfoBot" = "The bot will know your phone number. This can be useful for integration with other services.\n\n⚠️ Warning! Never enter your Teagram login codes in mini apps.";
 "AreYouSureShareMyContactInfoUser" = "Are you sure you want to share your phone number %1$s with **%2$s**?";
 "ShareMyPhoneNoCaps" = "Share my phone number";
 "Conversation.ShareMyPhoneNumber.StatusSuccess" = "%@ can now see your phone number.";
@@ -2149,7 +2148,7 @@
 "VoipUserCameraIsOff" = "%s's camera is off";
 "VoipWeakNetwork" = "Weak network signal";
 "CallMessageReportProblem" = "Rate Call";
-"VoipRateCallAlert" = "Please rate the quality of your Telegram call";
+"VoipRateCallAlert" = "Please rate the quality of your Teagram call";
 "CallReportHint" = "What went wrong?";
 "VoipFeedbackCommentHint" = "Add an optional comment";
 "RateCallVideoDistorted" = "Video was distorted";
@@ -2165,7 +2164,6 @@
 "ReportChatIllegalDrugs" = "Illegal Drugs";
 "ReportChatPersonalDetails" = "Personal Details";
 "VoipPeerIncompatible" = "**%1$s**'s app is using an incompatible protocol. They need to update their app before you can call them.";
-"TelegramFeaturesUrl" = "https://t.me/TelegramTips";
 "ScamMessage" = "SCAM";
 "FakeMessage" = "FAKE";
 "TextCopied" = "Text copied to clipboard";
@@ -2348,13 +2346,13 @@
 "OpenUrlOption1" = "Log in to %1$s as **%2$s**";
 "OpenUrlOption2" = "Allow **%1$s** to send me messages";
 "OtherWebSessions" = "Connected websites";
-"WebSessionsTitle" = "Logged In with Telegram";
+"WebSessionsTitle" = "Logged in with Teagram";
 "TerminateWebSessionText" = "Are you sure you want to disconnect %1$s?";
 "Disconnect" = "Disconnect";
 "TerminateAllWebSessions" = "Disconnect All Websites";
-"AreYouSureWebSessions" = "Are you sure you want to disconnect all websites where you logged in with Telegram?";
-"ClearOtherWebSessionsHelp" = "You can log in on websites that support signing in with Telegram.";
-"TerminateWebSessionInfo" = "Click to disconnect from your Telegram account.";
+"AreYouSureWebSessions" = "Are you sure you want to disconnect all websites where you logged in with Teagram?";
+"ClearOtherWebSessionsHelp" = "You can log in on websites that support signing in with Teagram.";
+"TerminateWebSessionInfo" = "Click to disconnect from your Teagram account.";
 "EnablePhotoSpoiler" = "Hide with spoiler";
 "DisablePhotoSpoiler" = "Remove spoiler";
 "LimitReachedFolders" = "You have reached the limit of **%1$d** folders. You can double the limit to **%2$d** folders by subscribing to **Telegram Premium**.";
@@ -3805,7 +3803,7 @@
 "Call.StatusCalling" = "is calling you...";
 "Call.StatusGroupInvite" = "Telegram Group Call";
 "Call.Toast.LowBattery" = "%@'s battery is low";
-"Contacts.PhoneNumber.NotRegistred" = "The person with this phone number is not registered on Telegram yet.";
+"Contacts.PhoneNumber.NotRegistred" = "The person with this phone number is not registered on Teagram yet.";
 "Channel.UsernameAboutChannel" = "People can share this link with others and can find your channel using Teagram search.";
 "Channel.UsernameAboutGroup" = "People can share this link with others and find your group using Teagram search.";
 "Chat.Accessory.Forward_one" = "Forward Message";
@@ -3843,7 +3841,7 @@
 "Chat.SendVoice.PrivacyError" = "%@ doesn't accept voice and video messages";
 "Chat.Service.Call.Cancelled" = "Canceled";
 "Chat.Service.Call.Missed" = "Missed";
-"Chat.Service.PeerJoinedTelegram" = "%@ joined Telegram";
+"Chat.Service.PeerJoinedTelegram" = "%@ joined Teagram";
 "Chat.Service.Channel.UpdatedTitle" = "Channel renamed to \"%@\"";
 "Chat.Service.Channel.UpdatedPhoto" = "Channel photo updated";
 "Chat.Service.Channel.RemovedPhoto" = "Channel photo removed";
@@ -4466,7 +4464,7 @@
 "PrivacySettingsController.AddUsers" = "Add Users";
 "PrivacySettingsController.GroupDescription" = "You can restrict who can add you to groups and channels with granular precision.";
 "PrivacySettingsController.Forwards.CustomHelp" = "You can restrict who can add a link to your account when forwarding your messages.";
-"PrivacySettingsController.P2p.Desc" = "Disabling peer-to-peer will relay all calls through Telegram servers to avoid revealing your IP address, but may slightly decrease audio and video quality.";
+"PrivacySettingsController.P2p.Desc" = "Disabling peer-to-peer will relay all calls through your server to avoid revealing your IP address, but may slightly decrease audio and video quality.";
 "PrivacySettingsController.PhoneCallDescription" = "You can restrict who can call you with granular precision.";
 "PrivacySettingsController.ProfilePhoto.CustomHelp" = "You can restrict who can see your profile photo with granular precision.";
 "PrivacySettingsController.PublicPhoto" = "Public Photo";
@@ -4494,7 +4492,7 @@
 "UserInfo.PhotoSetToast" = "You will now always see this photo for %1$s's account.";
 "UserInfo.PhotoSuggestedToast" = "Photo suggested to %1$s";
 "UserInfo.PhotoResetToast" = "Custom photo removed";
-"Action.SuggestedProfilePhoto" = "un1 suggests this photo for your Telegram profile";
+"Action.SuggestedProfilePhoto" = "un1 suggests this photo for your Teagram profile";
 "Action.YouSuggestedProfilePhoto" = "You suggested un1 to use this profile photo";
 "PrivacySettingsController.LastSeenDescription" = "Unless you are a Premium user, you won't see Last Seen or Online statuses for people with whom you don't share yours. Approximate times will be shown instead (recently, within a week, within a month).";
 "PrivacySettingsController.PeerInfo" = "You can add users or entire groups as exceptions that will override the settings above.";
@@ -4590,7 +4588,7 @@
 "Text.Context.Copy.Hashtag" = "Copy Hashtag";
 "Time.TomorrowAt" = "tomorrow at %@";
 "TwoStepAuth.SetPasswordHelp" = "You can set a password that will be required when you log in on a new device in addition to the code you get in the SMS.";
-"TwoStepAuth.GenericHelp" = "You have enabled Two-Step verification.\nYou'll need the password you set up here to log in to your Telegram account.";
+"TwoStepAuth.GenericHelp" = "You have enabled Two-Step verification.\nYou'll need the password you set up here to log in to your Teagram account.";
 "TwoStepAuth.ChangePassword" = "Change Password";
 "TwoStepAuth.RemovePassword" = "Disable Password";
 "TwoStepAuth.SetupEmail" = "Set Recovery Email";
@@ -4838,7 +4836,7 @@
 "PasscodeLock.Item.Title" = "Passcode Lock";
 "PasscodeLock.Item.On" = "On";
 "PasscodeLock.Item.Off" = "Off";
-"PasscodeLock.Description" = "When a passcode is set, a lock icon appears above your chat list. Tap it to lock your Telegram.";
+"PasscodeLock.Description" = "When a passcode is set, a lock icon appears above your chat list. Tap it to lock your Teagram.";
 "PasscodeLock.TurnOn" = "Turn Passcode On";
 "PasscodeLock.TurnOff" = "Turn Off";
 "PasscodeLock.TurnOff.Title" = "Turn Passcode Off";
@@ -4860,7 +4858,7 @@
 "PasscodeLock.ForgotPasscode.MultipleAccounts" = "Note: if you forget your passcode, you'll need to [log out]() from all your current accounts.";
 "PasscodeLock.WrongPasscode" = "Wrong passcode. Please try again.";
 "PasscodeLock.PasscodeHasBeenSet" = "Passcode has been set.";
-"PasscodeLock.TapToLock" = "Tap to lock Telegram.";
+"PasscodeLock.TapToLock" = "Tap to lock Teagram.";
 "PasscodeLock.PasscodeHasBeenChanged" = "Passcode has been changed.";
 "PasscodeLock.PasscodeHasBeenDisabled" = "Passcode has been disabled.";
 "PasscodeLock.NotificationTitle" = "User";
@@ -4960,7 +4958,7 @@
 "UnknownUserUnofficial" = "Not an official account";
 "UnknownUserName" = "User updated name %s ago";
 "UnknownUserPhoto" = "User updated photo %s ago";
-"VerificationCodesBotDescription" = "Third-party services, like websites and stores, can send verification codes to your phone number via Telegram instead of SMS. Such codes will appear in this chat.\n\nIf you didn't request any codes – don't worry! Most likely, someone made a mistake when entering their number.";
+"VerificationCodesBotDescription" = "Third-party services, like websites and stores, can send verification codes to your phone number via Teagram instead of SMS. Such codes will appear in this chat.\n\nIf you didn't request any codes – don't worry! Most likely, someone made a mistake when entering their number.";
 "NewChecklist" = "New Checklist";
 "EditChecklist" = "Edit Checklist";
 "Checklist" = "Checklist";
@@ -5333,7 +5331,7 @@
 "EmailSetup.InvalidEmail" = "Invalid email address";
 "EmailSetup.BadEmail" = "Sorry, this email is not allowed.";
 "EmailSetup.ChangeTitle" = "Enter New Email";
-"EmailSetup.ChangeSubtitle" = "You will receive Telegram login codes via email and not SMS. Please enter an email address to which you have access.";
+"EmailSetup.ChangeSubtitle" = "You will receive Teagram login codes via email and not SMS. Please enter an email address to which you have access.";
 "EmailSetup.ChangeEmail" = "Change Email";
 "EmailSetup.SetupToast" = "Email added successfully.";
 "EmailSetup.ChangeToast" = "Email changed successfully.";
@@ -5703,12 +5701,12 @@
 "Experimental.Restart.ThisTab" = "The changes apply after this tab reloads.";
 "UnsavedChangesDescription.Experimental" = "Some settings you have changed apply only after a restart. Restart now?";
 "Apply" = "Apply";
-"Login.Title" = "Sign in to Telegram";
+"Login.Title" = "Sign in to Teagram";
 "Login.PhoneLabel" = "Phone Number";
 "Login.PhoneLabelInvalid" = "Phone Number Invalid";
 "Login.StartText" = "Please confirm your country code\nand enter your phone number.";
 "Login.Code.SentSms" = "We have sent you an SMS\nwith the code.";
-"Login.Code.SentInApp" = "We have sent you a message in Telegram\nwith the code.";
+"Login.Code.SentInApp" = "We have sent you a message in Teagram\nwith the code.";
 "Login.Code.SentCall" = "We will call you and dictate\nthe code.";
 "Login.Code.SentEmail" = "Please check your email **%s** (don't forget the spam folder) and enter the code we just sent you.";
 "Login.Code.SentUnknown" = "Please check everything\nfor a code (type: %s)";
@@ -5750,7 +5748,7 @@
 "Login.ResetAccountFail.TextCancelled" = "Your recent attempts to reset this account have been canceled by its active user. Please try again in 7 days.";
 "Login.ResetAccountFail.TextWait" = "Since this account is active and protected by a password, we will delete it in 1 week for security purposes.\n\nYou can cancel this process at any time.\n\nYou'll be able to reset your account in: %s.";
 "Login.ResetEmail.Title" = "Reset Email";
-"Login.ResetEmail.Text" = "You can change your login email if you are logged into Telegram from another device.\n\nOtherwise, if you don't have access to this email, you can reset it with an **SMS** code in **%s**.";
+"Login.ResetEmail.Text" = "You can change your login email if you are logged into Teagram from another device.\n\nOtherwise, if you don't have access to this email, you can reset it with an **SMS** code in **%s**.";
 "Login.ResetEmail.Pending" = "Email will be reset in %s. [Reset now via SMS]()";
 "Login.ResetEmail.PleaseWait" = "Resetting email, please wait...";
 "Login.ResetEmail.NeedPremium" = "Telegram Premium Required";
@@ -5769,12 +5767,12 @@
 "Login.Next" = "Next";
 "Login.ContinueOnLanguage" = "Continue in English";
 "Login.QR.Title" = "Log in by QR Code";
-"Login.QR.Help1" = "Open Telegram on your phone";
+"Login.QR.Help1" = "Open Teagram on your phone";
 "Login.QR.Help2" = "Go to **Settings** > **Devices** > **Add Device**";
 "Login.QR.Help3" = "Point your phone at this screen to confirm login";
 "Login.QR.Cancel" = "Log in by phone number >";
 "Login.QR.Login" = "Log in by QR Code >";
-"Login.QR.Subtitle" = "Scan with Telegram app on your phone";
+"Login.QR.Subtitle" = "Scan with Teagram app on your phone";
 "Login.QR.Unsupported.Title" = "QR code sign-in unavailable";
 "Login.QR.Unsupported.Text" = "This server doesn't support QR code sign-in.";
 "Login.QR.Error.Title" = "Connection problem";
