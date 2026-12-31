@@ -19,6 +19,7 @@ const INVITE_SECRET_HOST_SESSION_KEY = 'teagram-invite-secret-host';
 let inviteSecretFromFragment: string | undefined;
 let v1InviteFragment: string | undefined;
 const v1InviteFragmentListeners = new Set<(fragment: string) => void>();
+const refusedInviteListeners = new Set<() => void>();
 
 function clearFragment() {
   window.history.replaceState(
@@ -112,6 +113,12 @@ const canChooseServer = () => !!getServerSelectionAction() && !getServerSelectio
 function refuseTeagramInvite() {
   getCapturedPrivateUsernameInvite(true);
   refuseServerLink(getRefusedServerLinkKey(getActiveServerHost()), getActiveServerHost());
+  refusedInviteListeners.forEach((listener) => listener());
+}
+
+export function subscribeToRefusedPrivateUsernameInvite(listener: () => void) {
+  refusedInviteListeners.add(listener);
+  return () => { refusedInviteListeners.delete(listener); };
 }
 
 // `#~Z` names its host, which takes the decoder to read

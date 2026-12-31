@@ -1955,6 +1955,98 @@ describe('private username sign-in card', () => {
       expect(formOpen()).toBe(false);
     });
 
+    const type = (input: HTMLInputElement) => {
+      input.value = USERNAME;
+      input.dispatchEvent(new Event('input', {bubbles: true}));
+    };
+    const onOtherServer = () => {
+      vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', `custom-${'a'.repeat(64)}`);
+      (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ = 'chat.example';
+      setServerSelectionAction(serverAction('chat.example'));
+    };
+    const ownInvite = () => encodeFragmentLink({type: 5, host: 'chat.example', secret: new Uint8Array(32).fill(3)});
+    const hostless = () => { capturePrivateUsernameInviteFragment(invite()); };
+    const namingTeagram = () => {
+      capturePrivateUsernameInviteFragment(encodeFragmentLink({type: 5, host: 'web.teagram.io', secret: new Uint8Array(32).fill(7)}));
+    };
+    const refusalShown = () => vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toBe('Teagram.Server.LinkRefused'));
+
+    it.each([
+      ['a chat link', () => {}, async() => openChatLink()],
+      ['a refused invite', onOtherServer, async() => {
+        hostless();
+        await refusalShown();
+      }]
+    ])('takes back "Next" that waits for the key exchange, for %s', async(_name, before, open) => {
+      before();
+      const allowed = deferred<void>();
+      mocks.allowKeyExchange.mockReturnValueOnce(allowed.promise);
+      mocks.invokeApi.mockResolvedValue(SENT_CODE);
+      const input = mount();
+      await flushAuthFlow();
+      type(input);
+      button('Next').click();
+      await vi.waitFor(() => expect(mocks.allowKeyExchange).toHaveBeenCalled());
+
+      await open();
+      allowed.resolve();
+      await flushAuthFlow();
+
+      expect(mocks.invokeApi).not.toHaveBeenCalled();
+      expect(input.readOnly).toBe(false);
+      expect(input.value).toBe(USERNAME);
+    });
+
+    it('drops a "Create account" carried across the reload that waits for the sign-in settings', async() => {
+      sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, 'chat.example');
+      onOtherServer();
+      const config = deferred<{registration_mode: string}>();
+      mocks.getAppConfig.mockReturnValue(config.promise);
+      mount();
+      await flushAuthFlow();
+
+      openChatLink();
+      config.resolve({registration_mode: 'open'});
+
+      await vi.waitFor(() => expect(button('Create account')).toBeTruthy());
+      expect(formOpen()).toBe(false);
+    });
+
+    it('forgets an invite that could not open "Create account", also through the password', async() => {
+      mocks.decodeV1InviteSecret.mockReturnValue(secret);
+      mocks.invokeApi.mockResolvedValueOnce(SENT_CODE).mockRejectedValueOnce({type: 'SESSION_PASSWORD_NEEDED'});
+      restorePrivateUsernameV1InviteFragment(invite());
+      const input = mount();
+      await vi.waitFor(() => expect(mocks.decodeV1InviteSecret).toHaveBeenCalled());
+      await vi.waitFor(() => expect(input.dataset.privateAuthAppConfigState).toBe('resolved'));
+      await flushAuthFlow();
+
+      openChatLink();
+      type(input);
+      button('Next').click();
+
+      await vi.waitFor(() => expect(mocks.navigate).toHaveBeenCalledWith({name: 'password'}));
+      expect(takePrivateUsernameV1InviteSecretForPassword()).toBeUndefined();
+    });
+
+    it.each([
+      ['a hostless one', hostless],
+      ['one that names web.teagram.io', namingTeagram]
+    ])('drops the invite on the form when a newer invite is refused, %s', async(_name, refuse) => {
+      onOtherServer();
+      const config = deferred<{registration_mode: string}>();
+      mocks.getAppConfig.mockReturnValue(config.promise);
+      restorePrivateUsernameV1InviteFragment(ownInvite());
+      mount();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      refuse();
+      await refusalShown();
+      config.resolve({registration_mode: 'invite'});
+
+      await expectNoInvite();
+    });
+
     it('keeps the form an invite has already opened', async() => {
       mocks.getAppConfig.mockResolvedValue({registration_mode: 'invite'});
       mocks.decodeV1InviteSecret.mockReturnValue(secret);

@@ -37,7 +37,7 @@ import {
 } from '@helpers/capturePrivateUsernameInvite';
 import type {PrivateUsernameInviteAccountProfileContext} from '@helpers/privateUsernameInviteAccountHandoff';
 import {dropWaitingLink, isUnreadableLink, refuseOpenedLinks, refuseServerLink} from '@helpers/refusedServerLink';
-import {cancelCarriedPress, storeUsernameDraft} from '@helpers/serverUsername';
+import {cancelCarriedPress, storeUsernameDraft, takeUsernameDraft} from '@helpers/serverUsername';
 import {hotListen} from '@helpers/hotModule';
 import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import type {ChangedIdentity, ServerCard} from './bootstrapServerCard';
@@ -619,6 +619,18 @@ async function boot() {
     // boot() stays suspended while the page connects, and keeps in memory what it still holds: a
     // link's code goes first
     address = startupFragment = capturedFragment = captured = undefined;
+
+    // Another tab saved its server while this one reloaded: what was carried for the other one goes,
+    // the name too, or it would be sent on the way back there
+    if(readyChoice && readyChoice !== savedHost) {
+      cancelCarriedPress(readyChoice);
+      takeUsernameDraft(readyChoice);
+      try {
+        sessionStorage.removeItem(SERVER_READY_KEY);
+      } catch(error) {
+        console.error('Could not forget the checked server', error);
+      }
+    }
 
     // the card checked this server and reloaded the page
     const resume = !!savedChoice && readyChoice === savedChoice && !changeChoice;

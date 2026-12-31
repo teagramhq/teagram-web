@@ -795,6 +795,36 @@ describe('a reload after a server switch', () => {
     expect(sessionStorage.getItem(SERVER_READY_KEY)).toBeNull();
   }, 60_000);
 
+  // another tab saved its server while this one reloaded to send the name
+  it('forgets what "Next" carried for a server another tab replaced, also on the way back to it', async() => {
+    const server = discovered('chat.example', ID('a'));
+    localStorage.setItem(SERVER_CHOICE_KEY, 'new.example');
+    sessionStorage.setItem(SERVER_READY_KEY, 'chat.example');
+    sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, 'chat.example');
+    storeUsernameToSubmit('chat.example', 'Alice_123');
+    mocks.resolveServerProfile.mockImplementation(async(host: string) => {
+      if(host !== 'chat.example') throw new Error('unreachable');
+      return {id: server.id, server, pin: server.pin, pinState: 'match'};
+    });
+    mocks.whileCardLoads = () => {};
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    await start();
+    const field = await vi.waitFor(() => {
+      const next = document.querySelector<HTMLButtonElement>('[data-hand-over="next"]');
+      expect(next.disabled).toBe(false);
+      return document.querySelector<HTMLInputElement>('#server-address');
+    });
+    field.value = 'chat.example';
+    field.dispatchEvent(new Event('input', {bubbles: true}));
+    document.querySelector<HTMLButtonElement>('[data-hand-over="next"]').click();
+
+    await vi.waitFor(() => expect(sessionStorage.getItem(SERVER_READY_KEY)).toBe('chat.example'));
+    expect(takeUsernameToSubmit('chat.example')).toBe('');
+    expect(takeUsernameDraft('chat.example')).toBe('');
+    expect(sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY)).toBeNull();
+  }, 60_000);
+
   it('takes the profile from the checked target, not from a stored ID of another one', async() => {
     mocks.getSavedServerTarget.mockReturnValue(discovered('chat.example', ID('b')));
     sessionStorage.setItem(SERVER_READY_KEY, 'chat.example');

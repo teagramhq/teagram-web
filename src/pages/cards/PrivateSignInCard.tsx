@@ -48,6 +48,7 @@ import {
   isPrivateUsernameV1InviteFragment,
   takePrivateUsernameV1InviteFragment,
   subscribeToPrivateUsernameV1InviteFragment,
+  subscribeToRefusedPrivateUsernameInvite,
   takePrivateUsernameInviteSecretFromFragment
 } from '@/pages/privateUsernameInvite';
 import {storePrivateUsernameV1InviteSecretForPassword} from '@/pages/privateUsernameInvitePasswordHandoff';
@@ -499,7 +500,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
     }
   }
 
-  // `takenBack` once a newer invite has taken the press back, which then does nothing more
+  // `takenBack` once a newer link has taken the press back, which then does nothing more
   async function sendPress(username: string, takenBack: () => boolean): Promise<void> {
     guestActionWaiting = true;
     await guestRestorePromise;
@@ -849,7 +850,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
     if(!guestSignUpAvailable || cancelled || guestSubmitting() || underWay() || guestActionWaiting) return;
     setTermsDeclined(false);
     setRefusedLink(undefined);
-    // the other actions stay off while this one waits to be sent; a newer invite takes it back
+    // the other actions stay off while this one waits to be sent; a newer link takes it back
     let takenBack = false;
     takeBackSubmit = () => {
       takenBack = true;
@@ -990,29 +991,41 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
   onCleanup(unsubscribeV1Invite);
   if(pendingV1InviteFragment) v1InviteLoadPromise = loadV1InviteFragment(pendingV1InviteFragment);
 
-  // A chat link opened after an invite is the latest action: an invite still being read, kept to be read
-  // again, or waiting for the sign-in settings is over. One that has opened "Create account" stays
-  function dropPendingInvite() {
-    if(!location.hash.startsWith('#~') || isPrivateUsernameV1InviteFragment(location.hash)) return;
-    if(!registrationConfigLoaded) {
+  // A chat link, or an invite that is refused, is the latest action once it is opened: what waits to
+  // be sent is not, and an invite that has not opened "Create account" is over
+  function supersedeOlderActions() {
+    takeBackSubmit?.();
+    resumeRegistration = false;
+    const unopened = !creatingAccount() && !!inviteSecretFromLink();
+    if(unopened) {
       legacyInviteSecretFromLink = undefined;
       setV1InviteSecretFromLink(undefined);
       setV1InviteHostFromLink(undefined);
       inviteSecretField.setValueSilently('');
     }
-    if(!pendingV1InviteFragment) return;
-    ++v1InviteDecodeRequest;
-    pendingV1InviteFragment = undefined;
-    v1InviteLoadPending = v1InviteLoadFailed = false;
+    // one still being read, or kept to be read again
+    if(pendingV1InviteFragment) {
+      ++v1InviteDecodeRequest;
+      pendingV1InviteFragment = undefined;
+      v1InviteLoadPending = v1InviteLoadFailed = false;
+    } else if(!unopened) {
+      return;
+    }
     applyRegistrationMode();
   }
 
+  onCleanup(subscribeToRefusedPrivateUsernameInvite(supersedeOlderActions));
+
+  function onChatLink() {
+    if(location.hash.startsWith('#~') && !isPrivateUsernameV1InviteFragment(location.hash)) supersedeOlderActions();
+  }
+
   // a navigation the app intercepts has no `hashchange`
-  window.addEventListener('popstate', dropPendingInvite);
-  window.addEventListener('hashchange', dropPendingInvite);
+  window.addEventListener('popstate', onChatLink);
+  window.addEventListener('hashchange', onChatLink);
   onCleanup(() => {
-    window.removeEventListener('popstate', dropPendingInvite);
-    window.removeEventListener('hashchange', dropPendingInvite);
+    window.removeEventListener('popstate', onChatLink);
+    window.removeEventListener('hashchange', onChatLink);
   });
 
   function returnToSignIn() {
