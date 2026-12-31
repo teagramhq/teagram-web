@@ -4624,3 +4624,99 @@ describe('a link to another server that arrives while a confirmed pin waits for 
     expect(actual.getServerPin(OTHER)).toBeUndefined();
   });
 });
+
+describe('a change of server that fails unexpectedly', () => {
+  const failure = new Error('unexpected');
+  type Tab = Awaited<ReturnType<typeof setup>>;
+  const breakCard = ({dependencies}: Tab) => {
+    dependencies.setServerSelectionPolicy.mockImplementation(() => { throw failure; });
+  };
+  const retryShown = () => vi.waitFor(() => expect(button('Try again')?.disabled).toBe(false));
+  const unreachableOwn = async({card}: Tab) => {
+    mocks.resolveServerProfile.mockRejectedValue(new Error('offline'));
+    await card.own(OWN);
+    await retryShown();
+  };
+
+  it.each<[string, (tab: Tab) => Promise<void>]>([
+    ['the foot link to the server field', async(tab) => {
+      await unreachableOwn(tab);
+      breakCard(tab);
+      press('Use another server');
+    }],
+    ['"Try again" on Teagram\'s server', async(tab) => {
+      await unreachableOwn(tab);
+      breakCard(tab);
+      press('Try again');
+    }],
+    ['a link on the card that offers "Try again"', async(tab) => {
+      await unreachableOwn(tab);
+      breakCard(tab);
+      openInAddressBar(chatLink());
+    }],
+    ['the foot link back to Teagram\'s server', async(tab) => {
+      await tab.card.change();
+      type(hostField(), OTHER);
+      mocks.resolveServerProfile.mockRejectedValue(new Error('offline'));
+      press('Next');
+      await retryShown();
+      breakCard(tab);
+      press('Use Teagram\'s server');
+    }],
+    ['a link for Teagram\'s server on the server field', async(tab) => {
+      await tab.card.change();
+      breakCard(tab);
+      openInAddressBar(chatLink());
+    }],
+    ['"Next" on the server field', async(tab) => {
+      mocks.resolveServerProfile.mockResolvedValue(profile(OTHER));
+      tab.dependencies.probeWebSocket.mockRejectedValue(failure);
+      await tab.card.change();
+      type(hostField(), OTHER);
+      press('Next');
+    }],
+    ['"Try again" on a linked server\'s tab', async(tab) => {
+      mocks.resolveServerProfile.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(profile(OTHER));
+      tab.dependencies.probeWebSocket.mockRejectedValue(failure);
+      await (await tab.card.linked(OTHER, vi.fn(async() => {})))();
+      press('Try again');
+    }],
+    ['the check resumed after a third server\'s link', async(tab) => {
+      saveOther();
+      mocks.resolveServerProfile.mockReturnValueOnce(new Promise(() => {})).mockResolvedValue(profile(OTHER));
+      tab.dependencies.probeWebSocket.mockRejectedValue(failure);
+      tab.dependencies.routeLink.mockImplementation(async() => {
+        (location as any).hash = '';
+        return true;
+      });
+      void tab.card.saved(OTHER, 0, OTHER);
+      await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalledOnce());
+      openInAddressBar(chatLink('third.example'));
+    }]
+  ])('is logged: %s', async(_name, act) => {
+    const tab = await setup();
+
+    await act(tab);
+
+    await vi.waitFor(() => expect(console.error).toHaveBeenCalledWith('Could not change the server', failure));
+  });
+
+  it.each<[string, (tab: Tab) => Promise<void>]>([
+    ['from the server field', async({card}) => { await card.change(); }],
+    ['while the app loads', async({card, dependencies}) => {
+      mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
+      dependencies.startApp.mockReturnValue(new Promise(() => {}));
+      void card.own(OWN);
+      await vi.waitFor(() => expect(dependencies.startApp).toHaveBeenCalledOnce());
+    }]
+  ])('is logged for a link that could not be asked about or dropped, %s', async(_name, arrange) => {
+    const tab = await setup();
+    await arrange(tab);
+    tab.dependencies.routeLink.mockRejectedValue(new Error('no router'));
+    tab.dependencies.dropWaitingLink.mockRejectedValue(failure);
+
+    openInAddressBar(chatLink('third.example'));
+
+    await vi.waitFor(() => expect(console.error).toHaveBeenCalledWith('Could not open the link', failure));
+  });
+});

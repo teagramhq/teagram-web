@@ -1,5 +1,6 @@
 import type lang from '@/lang';
 import type langSign from '@/langSign';
+import langBoot from '@/langBoot';
 import langPackLocalVersion from '@/langPackLocalVersion';
 import type {State} from '@config/state';
 import {IS_BETA, MOUNT_CLASS_TO} from '@config/debug';
@@ -217,20 +218,14 @@ namespace I18n {
     }).map((string) => string.key));
     if(SERVER_STRINGS.every((key) => usable.has(key))) return langPack;
 
+    // their English is in the startup bundle, so there is no chunk to fail on here
+    const missing = formatLocalStrings(langBoot).filter(({key}) => key.startsWith('Teagram.Server.') && !usable.has(key));
+    missing.forEach((string) => (string as LocalLangPackString).local = true);
+    langPack = {...langPack, strings: langPack.strings.concat(missing)};
     try {
-      // the English module alone, which the card drawn before the app has loaded: the rest of the
-      // local pack is not needed. Once more if it fails: without these the server cards show the keys
-      const load = async() => (await (localStrings.lang ?? import('../lang'))).default;
-      const english = await load().catch((error) => {
-        console.error('Could not load the English strings, retrying', error);
-        return load();
-      });
-      const missing = formatLocalStrings(english).filter(({key}) => key.startsWith('Teagram.Server.') && !usable.has(key));
-      missing.forEach((string) => (string as LocalLangPackString).local = true);
-      langPack = {...langPack, strings: langPack.strings.concat(missing)};
       await commonStateStorage.set({langPack});
     } catch(error) {
-      console.error('Could not add missing server strings', error);
+      console.error('Could not store the added server strings', error);
     }
 
     return langPack;

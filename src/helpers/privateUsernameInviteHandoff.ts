@@ -226,7 +226,8 @@ export function capturePrivateUsernameInviteAccountHandoff(
   targetWindow.addEventListener('message', onMessage);
   try {
     opener.postMessage({type: 'invite-secret-ready', transferId} satisfies InviteHandoffMessage, targetOrigin);
-  } catch{
+  } catch(error) {
+    console.error('Could not ask for the invite', error);
     finish(false);
   }
   return transferPromise;

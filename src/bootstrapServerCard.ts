@@ -297,6 +297,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   }
 
   const reportUnreadLink = (error: unknown) => console.error('Could not read the waiting link', error);
+  const reportUnchanged = (error: unknown) => console.error('Could not change the server', error);
+  const reportUnopened = (error: unknown) => console.error('Could not open the link', error);
 
   async function follow(choice: string) {
     try {
@@ -675,7 +677,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
           location.reload();
           return;
         }
-        void own(host, {pressed: true, register, submit, baseline: unreadable ? undefined : initialChoice});
+        void own(host, {pressed: true, register, submit, baseline: unreadable ? undefined : initialChoice}).catch(reportUnchanged);
         return;
       }
       submit = true;
@@ -688,14 +690,14 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         return;
       }
       // after a failed switch the field is over the server saved, never over `host`
-      void change(savedOtherServer() || DEFAULT_SERVER_HOST, initialChoice);
+      void change(savedOtherServer() || DEFAULT_SERVER_HOST, initialChoice).catch(reportUnchanged);
     };
     onCreateAccount = onCancel = onHostInput = () => {};
     onOtherLink = (_linkHost, fragment) => {
       // too late to stop the app, which can't be counted on to ask: signed out, it reads no link
       if(connected) {
         cancelPressed();
-        void routeElsewhere(fragment);
+        void routeElsewhere(fragment).catch(reportUnopened);
         return;
       }
       // A newer link ends a switch that is under way: what connects then is the exact server saved,
@@ -760,7 +762,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       }
       // the link is meant for this server; what was typed before it is not sent with it
       view.username = '';
-      if(view.state.retry || !attempt.current()) void own(host, {pressed: true, baseline: initialChoice});
+      if(view.state.retry || !attempt.current()) void own(host, {pressed: true, baseline: initialChoice}).catch(reportUnchanged);
     };
 
     if(options.pressed || submit) waiting();
@@ -1228,8 +1230,8 @@ export function createServerCard(dependencies: ServerCardDependencies) {
 
     const submitCard = () => {
       if(view.state.retry && reloadToRetry) location.reload();
-      else if(fixed) void checkFixed(press(false));
-      else void submit(!!view.state.retry && asked.register);
+      else if(fixed) void checkFixed(press(false)).catch(reportUnchanged);
+      else void submit(!!view.state.retry && asked.register).catch(reportUnchanged);
     };
     onSubmit = submitCard;
     // `asked` is what the check under way holds, so this takes the press back from it too
@@ -1239,7 +1241,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       takeBackCarriedPress(saved);
       view.patch({usernameReadOnly: false});
     };
-    onCreateAccount = () => void submit(true);
+    onCreateAccount = () => void submit(true).catch(reportUnchanged);
     onCancel = () => restore();
     onFoot = () => {
       if(view.state.foot === 'Teagram.Server.UseAnother') {
@@ -1253,7 +1255,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       } catch(error) {
         console.error('Could not keep the focus for the reload', error);
       }
-      void own(host, {pressed: true});
+      void own(host, {pressed: true}).catch(reportUnchanged);
       view.focusFoot();
     };
     onHostInput = () => {
@@ -1284,7 +1286,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       }
       // Teagram's server's link: what was typed or is being checked for another server is over
       view.username = view.host = '';
-      void own(saved || DEFAULT_SERVER_HOST, {pressed: true, baseline: initialChoice});
+      void own(saved || DEFAULT_SERVER_HOST, {pressed: true, baseline: initialChoice}).catch(reportUnchanged);
     };
 
     // A link for a third server is newer than the check under way, which stops, and says where to go.
@@ -1297,7 +1299,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       // too late to stop the app, which can't be counted on to ask: signed out, it reads no link
       if(appHost) {
         superseded = true;
-        void routeElsewhere(fragment);
+        void routeElsewhere(fragment).catch(reportUnopened);
         return;
       }
       const resume = !!saved && checking === saved;
@@ -1308,12 +1310,11 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         checking = '';
         view.update(idle());
       }
-      const answered = routeElsewhere(fragment);
-      if(resume) {
-        void answered.then(() => {
-          if(stopped.current() && location.hash !== fragment) void check(saved, NOT_PRESSED, baseline, undefined, true);
-        });
-      }
+      void routeElsewhere(fragment).then(() => {
+        if(resume && stopped.current() && location.hash !== fragment) {
+          return check(saved, NOT_PRESSED, baseline, undefined, true).catch(reportUnchanged);
+        }
+      }, reportUnopened);
     };
 
     begin();

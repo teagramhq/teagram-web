@@ -40,7 +40,8 @@ export function answerPrivateUsernameInviteHandoff(
   if(!HANDOFF_TRANSFER_ID_PATTERN.test(transferId) || !opener) return false;
   try {
     opener.postMessage({...answer, transferId}, targetWindow.location.origin);
-  } catch{
+  } catch(error) {
+    console.error('Could not answer the invite handoff', error);
     return false;
   }
   return true;

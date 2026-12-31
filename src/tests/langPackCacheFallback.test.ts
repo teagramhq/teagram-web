@@ -87,26 +87,16 @@ describe('server strings missing from a stored language pack', () => {
     expect(set).toHaveBeenCalledOnce();
   });
 
-  test('are filled when only the first load of the English strings fails', async() => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.spyOn(commonStateStorage, 'set').mockResolvedValue(undefined);
-    chunks.english = 1;
+  // * their English is in the startup bundle, so a `lang` chunk that does not arrive costs nothing
+  test('are filled and stored while the English chunk does not load', async() => {
+    const set = vi.spyOn(commonStateStorage, 'set').mockResolvedValue(undefined);
+    chunks.english = Infinity;
 
     await I18n.getCacheLangPackAndApply();
 
     expect(I18n.format('Teagram.Server.UseAnother', true)).toBe('Use another server');
-  });
-
-  // * the app starts on the stored pack: without one it has no strings at all
-  test('leave the stored pack applied, and unsaved, when the English strings do not load', async() => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    const set = vi.spyOn(commonStateStorage, 'set').mockResolvedValue(undefined);
-    chunks.english = 2;
-
-    await I18n.getCacheLangPackAndApply();
-
     expect(I18n.format('Teagram.Server.TryAgain', true)).toBe('Cached retry');
-    expect(set).not.toHaveBeenCalled();
+    expect(set).toHaveBeenCalledOnce();
   });
 
   test('are all named by the list that is checked for gaps', () => {
