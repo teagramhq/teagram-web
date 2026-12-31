@@ -1997,6 +1997,31 @@ describe('private username sign-in card', () => {
       expect(input.value).toBe(USERNAME);
     });
 
+    // the refusal of an invite that names its host waits for the decoder
+    it.each([
+      ['a chat link and "Next"', () => openChatLink(), undefined],
+      ['"Next" alone', () => {}, 'Teagram.Server.LinkRefused']
+    ])('lets %s run when an older invite is refused late', async(_name, open, line) => {
+      onOtherServer();
+      const allowed = deferred<void>();
+      mocks.allowKeyExchange.mockReturnValueOnce(allowed.promise);
+      mocks.invokeApi.mockResolvedValue(SENT_CODE);
+      const input = mount();
+      await flushAuthFlow();
+      type(input);
+
+      namingTeagram();
+      open();
+      button('Next').click();
+      // long enough for the refusal to have run
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(mocks.allowKeyExchange).toHaveBeenCalled();
+      expect(document.querySelector('[role="status"]')?.textContent).toBe(line);
+      allowed.resolve();
+
+      await vi.waitFor(() => expect(mocks.invokeApi).toHaveBeenCalled());
+    });
+
     it('drops a "Create account" carried across the reload that waits for the sign-in settings', async() => {
       sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, 'chat.example');
       onOtherServer();

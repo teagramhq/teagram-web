@@ -20,6 +20,15 @@ let inviteSecretFromFragment: string | undefined;
 let v1InviteFragment: string | undefined;
 const v1InviteFragmentListeners = new Set<(fragment: string) => void>();
 const refusedInviteListeners = new Set<() => void>();
+// what came after a link that is still being read
+let chatLinksOpened = 0;
+let signInPresses = 0;
+
+export const isChatLinkAddress = () => location.hash.startsWith('#~') && !V1_INVITE_PREFIX.test(location.hash);
+
+export function noteSignInPress() {
+  ++signInPresses;
+}
 
 function clearFragment() {
   window.history.replaceState(
@@ -110,10 +119,10 @@ export function subscribeToPrivateUsernameV1InviteFragment(listener: (fragment: 
 const canChooseServer = () => !!getServerSelectionAction() && !getServerSelectionAction().locked;
 
 // a link for Teagram's server, opened while another one is in use
-function refuseTeagramInvite() {
+function refuseTeagramInvite(supersedes = true) {
   getCapturedPrivateUsernameInvite(true);
   refuseServerLink(getRefusedServerLinkKey(getActiveServerHost()), getActiveServerHost());
-  refusedInviteListeners.forEach((listener) => listener());
+  if(supersedes) refusedInviteListeners.forEach((listener) => listener());
 }
 
 export function subscribeToRefusedPrivateUsernameInvite(listener: () => void) {
@@ -124,11 +133,17 @@ export function subscribeToRefusedPrivateUsernameInvite(listener: () => void) {
 // `#~Z` names its host, which takes the decoder to read
 async function refuseInviteNamingTeagram(fragment: string) {
   const capture = getPrivateUsernameInviteCaptureCount();
+  const chatLink = chatLinksOpened;
+  const press = signInPresses;
   // a decoder that does not load leaves it to whoever reads the invite, which says so
   if(!await isForTeagramServer(fragment).catch((error) => console.error('Could not read the invite', error))) return;
   clearPrivateUsernameV1InviteFragment(fragment);
   // not told when a newer invite arrived meanwhile, which stays held
-  if(capture === getPrivateUsernameInviteCaptureCount()) refuseTeagramInvite();
+  if(capture !== getPrivateUsernameInviteCaptureCount()) return;
+  // nor after a newer chat link: this one only goes
+  if(chatLink !== chatLinksOpened) getCapturedPrivateUsernameInvite(true);
+  // a newer press is told about the link, and runs on
+  else refuseTeagramInvite(press === signInPresses);
 }
 
 subscribeToCapturedPrivateUsernameInviteFragment((fragment) => {
@@ -211,4 +226,11 @@ export function restorePrivateUsernameInviteSecretForRetry(
 }
 
 // The capture bootstrap evaluates this module before loading the app graph.
-if(typeof window !== 'undefined') capturePrivateUsernameInviteSecretFromFragment();
+if(typeof window !== 'undefined') {
+  capturePrivateUsernameInviteSecretFromFragment();
+
+  // a navigation the app intercepts has no `hashchange`
+  const countChatLink = () => { if(isChatLinkAddress()) ++chatLinksOpened; };
+  window.addEventListener('popstate', countChatLink);
+  window.addEventListener('hashchange', countChatLink);
+}

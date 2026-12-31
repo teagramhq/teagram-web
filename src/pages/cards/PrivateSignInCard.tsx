@@ -45,7 +45,8 @@ import {
 import type {PrivateUsernameRegistration, PrivateUsernameRegistrationMode} from '@/pages/privateUsernameAuth';
 import {markPrivateUsernameLogin} from '@/pages/privateUsernameLoginState';
 import {
-  isPrivateUsernameV1InviteFragment,
+  isChatLinkAddress,
+  noteSignInPress,
   takePrivateUsernameV1InviteFragment,
   subscribeToPrivateUsernameV1InviteFragment,
   subscribeToRefusedPrivateUsernameInvite,
@@ -472,6 +473,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
     if(cancelled || underWay() || guestSubmitting() || guestActionWaiting) return;
     setTermsDeclined(false);
     setRefusedLink(undefined);
+    noteSignInPress();
     let takenBack = false;
     const release = () => {
       takeBackSubmit = undefined;
@@ -850,6 +852,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
     if(!guestSignUpAvailable || cancelled || guestSubmitting() || underWay() || guestActionWaiting) return;
     setTermsDeclined(false);
     setRefusedLink(undefined);
+    noteSignInPress();
     // the other actions stay off while this one waits to be sent; a newer link takes it back
     let takenBack = false;
     takeBackSubmit = () => {
@@ -1017,7 +1020,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
   onCleanup(subscribeToRefusedPrivateUsernameInvite(supersedeOlderActions));
 
   function onChatLink() {
-    if(location.hash.startsWith('#~') && !isPrivateUsernameV1InviteFragment(location.hash)) supersedeOlderActions();
+    if(isChatLinkAddress()) supersedeOlderActions();
   }
 
   // a navigation the app intercepts has no `hashchange`
