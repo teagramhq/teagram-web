@@ -853,8 +853,8 @@ export class InternalLinkProcessor {
             }
           }).catch((err) => {
             // * a switch of account drops the requests of the one left
+            if((err as ApiError)?.type !== 'MIDDLEWARE') console.error('settings link failed', path, err);
             if(isSessionLeaving(session)) return;
-            console.error('settings link failed', path, err);
             showUnsupportedLinkToast();
           });
         };

@@ -462,6 +462,26 @@ describe('a link to something the server does not have says so, and asks the ser
     expect(toastNew).not.toHaveBeenCalled();
   });
 
+  // * nothing to tell the next account, but a fault is not to vanish
+  test('tg://settings/devices keeps the trace of a failure that lands after a switch of account', async() => {
+    vi.mocked(toastNew).mockClear();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const opened = deferredPromise<boolean>();
+    vi.mocked(openSettingsDeepLink).mockClear().mockReturnValueOnce(opened);
+    const done = mocks.anchors.settings({pathnameParams: ['devices'], uriParams: {}});
+    await vi.waitFor(() => expect(openSettingsDeepLink).toHaveBeenCalled());
+
+    const failure = new Error('boom');
+    setCurrentAccount(2);
+    opened.reject(failure);
+    await done;
+
+    setCurrentAccount(1);
+    expect(logged).toHaveBeenCalledWith('settings link failed', 'devices', failure);
+    expect(toastNew).not.toHaveBeenCalled();
+    logged.mockRestore();
+  });
+
   test('tg://settings/devices opens nothing once the tab has left the account', async() => {
     vi.mocked(openSettingsDeepLink).mockClear();
     const done = mocks.anchors.settings({pathnameParams: ['devices'], uriParams: {}});

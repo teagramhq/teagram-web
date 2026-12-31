@@ -21,6 +21,7 @@ vi.mock('@components/sidebarRight', () => ({default: {}}));
 import ChatTopbar from '@components/chat/topbar';
 import {ChatType} from '@components/chat/chatType';
 import rootScope from '@lib/rootScope';
+import deferredPromise from '@helpers/cancellablePromise';
 
 const peerId = 10 as PeerId;
 
@@ -50,6 +51,20 @@ it('builds the title again when the peer changed before it was painted', async()
 
   expect(wrapPeerTitle).toHaveBeenCalledTimes(2);
   expect(topbar.title.firstChild).not.toBe(built);
+});
+
+it('builds the title again when the peer changed while it was being built', async() => {
+  const topbar = makeTopbar();
+  const built = deferredPromise<HTMLSpanElement>();
+  wrapPeerTitle.mockReturnValueOnce(built);
+  const titled = topbar.setTitleManual();
+
+  edit(peerId);
+  built.resolve(document.createElement('span'));
+  (await titled)();
+  await settle();
+
+  expect(wrapPeerTitle).toHaveBeenCalledTimes(2);
 });
 
 it.each([

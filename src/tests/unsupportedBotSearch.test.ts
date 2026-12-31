@@ -13,14 +13,15 @@ import lang from '../lang';
 const BOT_ROW = 'AppActiveSessionsTab:ChatAutomation.Session';
 
 // * a result is listed only where the pack has its title
-for(const key of ['SessionsTitle', 'ChatAutomation.Session'] as const) {
+for(const key of ['SessionsTitle', 'ChatAutomation.Session', 'TerminateAllSessions'] as const) {
   I18n.strings.set(key, {_: 'langPackString', key, value: lang[key] as string});
 }
 
-it('the search does not find the connected bot', () => {
-  const found = searchSettings(lang['ChatAutomation.Session']).map((item) => item.id);
+it('the search finds a row of Devices and not the connected bot', () => {
+  const find = (query: string) => searchSettings(query).map((item) => item.id);
 
-  expect(found).not.toContain(BOT_ROW);
+  expect(find(lang['TerminateAllSessions'] as string)).toContain('AppActiveSessionsTab:TerminateAllSessions');
+  expect(find(lang['ChatAutomation.Session'] as string)).not.toContain(BOT_ROW);
 });
 
 it('a recent pick of the connected bot is not offered again', () => {
