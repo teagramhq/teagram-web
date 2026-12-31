@@ -161,14 +161,18 @@ test.describe('switching accounts over open screens', () => {
     test.setTimeout(5 * 60_000);
 
     // * the save goes out as the tab is destroyed: whichever account the call names is the one it reaches
-    await recordManagerCalls(page, 'appNotificationsManager.setContactSignUpNotification');
+    await recordManagerCalls(page, 'appNotificationsManager.updateNotifySettings');
 
     await page.goto('/?account=1');
     await waitForChatList(page);
     const accounts = await page.evaluate(() => (window as any).AccountController.getTotalAccounts());
     test.skip(accounts < 2, 'the preview has one account - start it with TWEB_SECOND_SEED');
 
-    const enabled = await page.evaluate(() => (window as any).rootScope.managers.appNotificationsManager.getContactSignUpNotification());
+    // * private chats, groups and channels: the tab may save any of the three as it closes
+    const peers = ['inputNotifyUsers', 'inputNotifyChats', 'inputNotifyBroadcasts'];
+    const read = (peer: string) => page.evaluate((peer) => (window as any).createProxiedManagersForAccount(1).appNotificationsManager.getNotifySettings({_: peer}), peer);
+    const before = await Promise.all(peers.map(read));
+    const shown = !!before[0].show_previews;
     try {
       // * a collapsed sidebar opens Settings in a popup of its own, whose tabs close after it
       await page.evaluate(() => document.getElementById('column-left').classList.add('is-collapsed'));
@@ -176,16 +180,21 @@ test.describe('switching accounts over open screens', () => {
       await page.locator('.btn-menu-item', {hasText: 'Settings'}).first().click();
       await expect(page.locator('.popup:has(.sidebar-slider)')).toBeVisible();
       await page.locator('.row', {hasText: 'Notifications and Sounds'}).first().click();
-      await page.locator('.row', {hasText: 'Contact joined Teagram'}).first().click();
+      // * the first is the one of private chats: the tab saves what was changed as it closes
+      const preview = page.locator('.popup .row', {hasText: 'Message Preview'}).first();
+      await expect(preview.locator('input')).toBeChecked({checked: shown});
+      await preview.click();
 
       await page.evaluate(() => (window as any).switchAccount(2));
       await waitForChatList(page);
-      await expect.poll(() => readManagerCalls(page, 'appNotificationsManager.setContactSignUpNotification'), {timeout: 10_000}).toEqual([1]);
+      await expect.poll(async() => !!(await read('inputNotifyUsers')).show_previews, {timeout: 10_000}).toBe(!shown);
+      expect([...new Set(await readManagerCalls(page, 'appNotificationsManager.updateNotifySettings'))]).toEqual([1]);
     } finally {
       // * the account keeps its setting
-      await page.evaluate((enabled) => {
-        return (window as any).createProxiedManagersForAccount(1).appNotificationsManager.setContactSignUpNotification(!enabled);
-      }, enabled);
+      await page.evaluate(({peers, before}) => {
+        const manager = (window as any).createProxiedManagersForAccount(1).appNotificationsManager;
+        return Promise.all(peers.map((peer, i) => manager.updateNotifySettings({_: peer}, {...before[i], _: 'inputPeerNotifySettings'})));
+      }, {peers, before});
     }
   });
 

@@ -16,6 +16,13 @@ const STILL_SAYS_TELEGRAM: {[reason: string]: string[]} = {
     'Teagram.Import.TelegramTokenInvalid',
     'Teagram.Import.TelegramTokenRemoveFailed'
   ],
+  'upstream only: the phone, code and QR cards sign in to Telegram, and a Teagram server gets the username card': [
+    'Login.Title',
+    'Login.Code.SentInApp',
+    'Login.ResetEmail.Text',
+    'Login.QR.Help1',
+    'Login.QR.Subtitle'
+  ],
   'the message report flow, whose texts MAIN-6006 sets': [
     'ReportSentInfo',
     'Reported2'
@@ -164,7 +171,9 @@ const STILL_SAYS_TELEGRAM: {[reason: string]: string[]} = {
     'PaymentCardSavePaymentInformationInfoLine1',
     'PrivacyPaymentsClearInfo'
   ],
-  'group calls and live streams: the server does not have them': [
+  'calls, group calls and live streams: the server does not have them': [
+    'VoipRateCallAlert',
+    'PrivacySettingsController.P2p.Desc',
     'Rtmp.MediaViewer.Failed.Description',
     'InviteLink.QRCode.InfoGroupCall',
     'Call.StatusGroupInvite',
@@ -172,6 +181,28 @@ const STILL_SAYS_TELEGRAM: {[reason: string]: string[]} = {
     'ConferenceCall.Join.Text',
     'ConferenceCall.Join.TextInviter',
     'ConferenceCall.Unsupported'
+  ],
+  'stories: the server does not take new ones': [
+    'Story.Unsupported'
+  ],
+  'phone numbers and sign-up notices: accounts have a username only': [
+    'PrivacyPhoneInfo',
+    'PrivacyPhoneInfo3',
+    'Contacts.PhoneNumber.NotRegistred',
+    'ContactJoined',
+    'Chat.Service.PeerJoinedTelegram'
+  ],
+  'bot keyboards and the verification codes bot: the server does not have them': [
+    'AreYouSureShareMyContactInfoBot',
+    'VerificationCodesBotDescription'
+  ],
+  'new-login confirmations, unofficial-client flags and suggested photos: the server sends none': [
+    'UnconfirmedAuthDeniedWarning',
+    'ProfileUnofficialSecurityRisk',
+    'Action.SuggestedProfilePhoto'
+  ],
+  'login email: the server has none, so none is ever changed': [
+    'EmailSetup.ChangeSubtitle'
   ],
   'mini apps: the server does not have them': [
     'BotWebAppDisclaimerSubtitle',
