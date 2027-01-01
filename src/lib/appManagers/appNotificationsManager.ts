@@ -195,8 +195,15 @@ export class AppNotificationsManager extends AppManager {
 
     for(const key in edit) {
       const value = edit[key as keyof typeof edit];
-      if(value === undefined) delete settings[key as keyof typeof edit];
-      else (settings as any)[key] = value;
+      if(value !== undefined) {
+        (settings as any)[key] = value;
+        continue;
+      }
+
+      delete settings[key as keyof typeof edit];
+      // * a sound goes along with the name it was read under, or the save would bring it back
+      if(key === 'sound') delete (settings as any).other_sound;
+      else if(key === 'stories_sound') delete (settings as any).stories_other_sound;
     }
 
     if(local) this.generateLocalNotifySettingsUpdate(peer, settings);

@@ -42,4 +42,32 @@ describe('saving notification settings', () => {
     expect(sent.sound).toBeUndefined();
     expect(sent.stories_sound).toBeUndefined();
   });
+
+  it.each([
+    ['saved', false],
+    ['kept locally only', true]
+  ])('clears both sounds a caller drops from settings that are %s', async(_, local) => {
+    const manager = Object.create(AppNotificationsManager.prototype) as AppNotificationsManager;
+    const invokeApi = vi.fn(async() => true);
+    const generateLocalNotifySettingsUpdate = vi.fn();
+    Object.assign(manager as any, {
+      apiManager: {invokeApi},
+      generateLocalNotifySettingsUpdate,
+      getNotifySettings: async() => ({_: 'peerNotifySettings', mute_until: 100, other_sound: none, stories_other_sound: none})
+    });
+
+    await manager.editNotifySettings(
+      {_: 'inputNotifyPeer', peer: {_: 'inputPeerSelf'}},
+      {sound: undefined, stories_sound: undefined},
+      local
+    );
+
+    const kept = generateLocalNotifySettingsUpdate.mock.calls[0][1];
+    expect(kept.sound).toBeUndefined();
+    expect(kept.stories_sound).toBeUndefined();
+    expect(kept).not.toHaveProperty('other_sound');
+    expect(kept).not.toHaveProperty('stories_other_sound');
+    expect(kept.mute_until).toBe(100);
+    expect(invokeApi).toHaveBeenCalledTimes(local ? 0 : 1);
+  });
 });
