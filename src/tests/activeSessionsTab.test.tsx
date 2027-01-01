@@ -267,7 +267,10 @@ describe('active sessions tab', () => {
         // signed in before the app sent a short name
         teagramSession({...web, hash: 2, device_model: userAgent}),
         teagramSession({hash: 3, api_id: 17349, app_version: '7.2.9', platform: 'tdesktop', system_version: 'macOS 15.1', device_model: 'MacBook Pro'}),
-        teagramSession({hash: 4, api_id: 424242, app_version: '1.0', platform: '', system_version: 'Windows 11', device_model: 'Desk'})
+        teagramSession({hash: 4, api_id: 424242, app_version: '1.0', platform: '', system_version: 'Windows 11', device_model: 'Desk'}),
+        // an api_id outside the sets: the language pack says which app it is
+        teagramSession({...web, hash: 5, api_id: 424242, device_model: 'Chrome on macOS'}),
+        teagramSession({hash: 6, api_id: 424242, app_version: '7.2.9', platform: 'tdesktop', system_version: 'macOS 15.1', device_model: 'MacBook Pro'})
       ]
     });
 
@@ -276,7 +279,9 @@ describe('active sessions tab', () => {
       ['Teagram Web 2.2', 'Chrome on macOS'],
       ['Teagram Desktop 7.2.9', 'MacBook Pro, macOS 15.1'],
       // no telling which app this is: the device is the title
-      ['Desk', 'Windows 11']
+      ['Desk', 'Windows 11'],
+      ['Teagram Web 2.2', 'Chrome on macOS'],
+      ['Teagram Desktop 7.2.9', 'MacBook Pro, macOS 15.1']
     ]);
     expect(container.textContent).not.toContain('Mozilla');
   });
