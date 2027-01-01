@@ -238,7 +238,9 @@ describe('bootstrap private username invite account handoff', () => {
       id: `custom-${'a'.repeat(64)}`,
       pin: profilePin
     }));
-    handoffMocks.resolveProfile.mockRejectedValue(new TypeError('Failed to fetch'));
+    // as `fetchServerDiscovery` reports a request that did not get through
+    const {ServerUnreachableError} = await import('@config/serverSelection');
+    handoffMocks.resolveProfile.mockRejectedValue(new ServerUnreachableError('Failed to fetch'));
 
     const {startBootstrap} = await import('@/bootstrap');
     await startBootstrap();

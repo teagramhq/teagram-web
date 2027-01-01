@@ -38,6 +38,24 @@ describe('a refused link', () => {
     expect(getRefusedServerLink(undefined, true)).toBeUndefined();
   });
 
+  test('is still told when what was kept cannot be read', () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    sessionStorage.setItem('teagram.server-link-refused.v1', '{');
+
+    expect(getRefusedServerLink('chat.example')).toBe('Teagram.Server.LinkRefused');
+    expect(getRefusedServerLink('web.teagram.io', true)).toBe('Teagram.Server.LinkUnopened');
+
+    expect(getRefusedServerLink('chat.example')).toBeUndefined();
+    expect(logged).toHaveBeenCalledWith('Could not read the refused link', 'SyntaxError');
+  });
+
+  test('is not made up when storage does not answer', () => {
+    vi.stubGlobal('sessionStorage', {getItem: () => { throw new DOMException('denied', 'SecurityError'); }, removeItem: () => {}});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    expect(getRefusedServerLink('chat.example')).toBeUndefined();
+  });
+
   test('is told once after the reload', () => {
     sessionStorage.setItem('teagram.server-link-refused.v1', JSON.stringify({key: 'Teagram.Server.LinkUnopened', host: 'chat.example'}));
 

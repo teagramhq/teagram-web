@@ -88,7 +88,8 @@ describe('a key exchange the server refuses at its limit', () => {
       new Error('[MT] connection closed'),
       new Error('[MT] connection closed')
     ]);
-    expect(error).toMatchObject({originalError: new Error('[MT] connection closed')});
+    // and the refusal is what the limit is reported with
+    expect(error).toMatchObject({originalError: {originalError: -429}});
   });
 });
 
@@ -119,7 +120,7 @@ describe('a key exchange that failed', () => {
     vi.spyOn(AccountController, 'get').mockResolvedValue({} as any);
     vi.spyOn(sessionStorage, 'get').mockResolvedValue(0 as any);
     const ask = (method: string) => (manager.invokeApi as any)(method, {}, {ignoreErrors: true}).catch(() => {});
-    return {manager, sendReqPQ, ask};
+    return {manager, sendReqPQ, ask, log};
   }
 
   it('is started again by a press only while signed out, whatever else is asked of the server', async() => {
@@ -136,6 +137,26 @@ describe('a key exchange that failed', () => {
     manager.allowKeyExchange();
     await ask('auth.sendCode');
     expect(sendReqPQ).toHaveBeenCalledTimes(6);
+  });
+
+  it('says why nothing is asked again', async() => {
+    const {ask, log} = await failing(0);
+
+    await ask('help.getConfig');
+
+    expect(log.error).toHaveBeenCalledWith('key exchange failed, only a press starts another', 2,
+      expect.objectContaining({type: 'AUTH_KEY_RATE_LIMIT'}));
+  });
+
+  it('is not what a failure before the exchange is remembered as', async() => {
+    const {manager, sendReqPQ, ask} = await failing(0);
+    vi.mocked((manager as any).readAccountData).mockRejectedValueOnce(new Error('storage is busy'));
+
+    await ask('help.getConfig');
+    expect(sendReqPQ).not.toHaveBeenCalled();
+    await ask('help.getConfig');
+
+    expect(sendReqPQ).toHaveBeenCalledTimes(3);
   });
 
   it('is not remembered for a signed-in account', async() => {

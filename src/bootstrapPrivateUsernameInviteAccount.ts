@@ -1,12 +1,12 @@
 import type {MtprotoTarget} from '@config/mtprotoTarget';
 import {
   isOwnServerHost,
-  serverFailureKey,
   type DiscoveredServer,
   type ServerSelectionAction
 } from '@config/serverSelection';
 import type {ChangedIdentity} from './bootstrapServerCard';
 import type {BootShellString} from '@config/bootShell';
+import {lockedServerErrorKey} from '@config/serverFailureKeys';
 import {
   getReservedInviteAccountProfileRejection,
   type PrivateUsernameInviteAccountProfileContext
@@ -83,7 +83,7 @@ export async function bootReservedInviteAccountProfile(
   .catch(showFailure);
   const showFailure = async(error: unknown) => {
     console.error('Could not restore the reserved account server profile', error);
-    await showBlocked(profile.host, serverFailureKey(error) || 'Teagram.Server.LockedUnreachable', retry);
+    await showBlocked(profile.host, lockedServerErrorKey(profile.host, error), retry);
   };
   const reject = async(reason: InviteIdentityRejection, message: string) => {
     await rejectPendingPrivateUsernameInviteHandoff(reason);

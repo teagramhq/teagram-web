@@ -304,7 +304,15 @@ export class ApiManager extends ApiManagerMethods {
         };
       }
 
-      const permanent = await this.authorizer.auth(dcId, true);
+      const permanent = await this.authorizer.auth(dcId, true).catch((error: ApiError) => {
+        // Signed out, a failed exchange has had its three tries: the server counts each one it
+        // admits, so only something the visitor presses starts another.
+        if(!this.rootScope.myId && isPrivateMtprotoTarget()) {
+          this.log.error('key exchange failed, only a press starts another', dcId, error);
+          this.failedKeyExchange = error;
+        }
+        throw error;
+      });
       await this.writeAuthKeyData(
         accountNumber,
         dcId,
@@ -808,9 +816,6 @@ export class ApiManager extends ApiManagerMethods {
           serverSaltHex = bytesToHex(permanent.serverSalt);
         } catch(_error) {
           error = _error;
-          // Signed out, a failed exchange has had its three tries: the server counts each one it
-          // admits, so only something the visitor presses starts another.
-          if(!this.rootScope.myId && isPrivateMtprotoTarget()) this.failedKeyExchange = _error as ApiError;
         }
       }
 

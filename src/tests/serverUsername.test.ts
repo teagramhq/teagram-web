@@ -1,11 +1,35 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {SERVER_USERNAME_DRAFT_KEY} from '@config/serverSelection';
-import {cancelCarriedPress, storeUsernameDraft, storeUsernameToSubmit, takeUsernameDraft} from '@helpers/serverUsername';
+import {cancelCarriedPress, isUsernameUnread, storeUsernameDraft, storeUsernameToSubmit, takeUsernameDraft} from '@helpers/serverUsername';
 
 describe('a kept username that cannot be read', () => {
   afterEach(() => {
+    isUsernameUnread(true);
     sessionStorage.clear();
     vi.restoreAllMocks();
+  });
+
+  it('is told to the card that asks, until the app\'s card has', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(isUsernameUnread()).toBe(false);
+    sessionStorage.setItem(SERVER_USERNAME_DRAFT_KEY, '{');
+
+    takeUsernameDraft('web.teagram.io');
+
+    expect(isUsernameUnread()).toBe(true);
+    expect(isUsernameUnread(true)).toBe(true);
+    expect(isUsernameUnread()).toBe(false);
+  });
+
+  it('is nothing when storage does not answer whether one was kept', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('denied', 'SecurityError');
+    });
+
+    takeUsernameDraft('web.teagram.io');
+
+    expect(isUsernameUnread()).toBe(false);
   });
 
   it('is dropped, and logged without the name', () => {

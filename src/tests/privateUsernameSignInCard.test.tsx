@@ -650,6 +650,18 @@ describe('private username sign-in card', () => {
     expect(sessionStorage.getItem(SERVER_LOGIN_USERNAME_KEY)).toBeNull();
   });
 
+  it('says that a kept username could not be read', async() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    sessionStorage.setItem(SERVER_USERNAME_DRAFT_KEY, '{');
+    setServerSelectionAction(serverAction('second-server.example'));
+
+    const input = mount();
+    await flushAuthFlow();
+
+    expect(input.value).toBe('');
+    expect(document.body.textContent).toContain('Teagram.Server.SaveFailed');
+  });
+
   it('empties a username typed for another server and sends nothing', async() => {
     sessionStorage.setItem(SERVER_LOGIN_USERNAME_KEY, JSON.stringify({host: 'example.org', username: USERNAME}));
     setServerSelectionAction(serverAction('web.teagram.io'));

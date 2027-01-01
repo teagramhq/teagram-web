@@ -9,7 +9,7 @@ import {toastNew} from '@components/toast';
 import {putPreloader} from '@components/putPreloader';
 import {wrapFormattedDuration} from '@components/wrappers/wrapDuration';
 import {getServerSelectionAction, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_RESTORE_FOCUS_KEY} from '@config/serverSelection';
-import {isCarriedInput, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
+import {isCarriedInput, isUsernameUnread, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {getActiveServerHost, getActiveTurnstileSiteKey, getRuntimeServerId, isActiveGuestSignUpEnabled, isAutoGuestEnabled} from '@config/serverContext';
 import {DEFAULT_SERVER_HOST, DEMO_SERVER_HOST} from '@config/serverSelection';
 import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
@@ -223,7 +223,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
   const [termsDeclined, setTermsDeclined] = createSignal(false);
   const [turnstileSiteKey, setTurnstileSiteKey] = createSignal<string>();
   const [pendingPasswordUser, setPendingPasswordUser] = createSignal<User>();
-  const [error, setError] = createSignal<PrivateUsernameUiError>();
+  const [error, setError] = createSignal<PrivateUsernameUiError>(isUsernameUnread(true) ? 'serverSaveFailed' : undefined);
   const [inviteHostMismatch, setInviteHostMismatch] = createSignal<string>();
   const [refusedLink, setRefusedLink] = useRefusedServerLink();
 

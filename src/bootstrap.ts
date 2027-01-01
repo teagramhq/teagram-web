@@ -16,7 +16,6 @@ import {
   normalizeServerHost,
   pinMatches,
   resolveServerProfile,
-  serverFailureKey,
   setServerSelectionAction,
   writeServerPin
 } from '@config/serverSelection';
@@ -360,7 +359,9 @@ function probeWebSocket(endpoint: string, signal = new AbortController().signal)
       socket.addEventListener('open', onOpen);
       socket.addEventListener('error', onError);
       socket.addEventListener('close', onError);
-    } catch{
+    } catch(error) {
+      // a CSP `connect-src` block or a bad URL, which the card would only call unreachable
+      console.error('Could not open the WebSocket', error);
       finish(false);
     }
   });
@@ -395,10 +396,10 @@ async function bootConfiguredServer(config: {server: string, autoGuest: boolean}
   const block = async(error?: unknown, reason?: BootShellString, changed?: ChangedIdentity) => {
     if(error) console.error('Could not connect to the configured server', error);
     const card = await getServerCard();
-    const unsupported = error instanceof Error && /not a Teagram server|discovery failed \(4/i.test(error.message);
+    const {lockedServerErrorKey} = await import('@config/serverFailureKeys');
     await card.blocked(
       config.server,
-      reason || serverFailureKey(error) || (unsupported ? 'Teagram.Server.Unsupported' : 'Teagram.Server.LockedUnreachable'),
+      reason || lockedServerErrorKey(config.server, error),
       // detached from startup: what it throws is told on the card
       () => void bootConfiguredServer(config, beforeApp).catch(block),
       changed
@@ -428,7 +429,8 @@ async function bootConfiguredServer(config: {server: string, autoGuest: boolean}
       return;
     }
   }
-  await activateServer(config.server, id, discovered, config.autoGuest, beforeApp, () => block());
+  await activateServer(config.server, id, discovered, config.autoGuest, beforeApp,
+    () => block(undefined, 'Teagram.Server.LockedUnreachable'));
 }
 
 async function bootReservedInviteAccountProfile(profile: PrivateUsernameInviteAccountProfileContext, persistProfileForAccountTab = false) {
@@ -585,11 +587,20 @@ async function boot() {
     let savedChoice = '';
     let readyChoice = '';
     let changeChoice = '';
+    // whose a link without a host is can't be told then, so it is refused, as the card does
+    let unreadableChoice = false;
     try {
       savedChoice = localStorage.getItem(SERVER_CHOICE_KEY) || '';
+    } catch(error) {
+      console.error('Could not read the saved server', error);
+      unreadableChoice = true;
+    }
+    try {
       readyChoice = sessionStorage.getItem(SERVER_READY_KEY) || '';
       changeChoice = sessionStorage.getItem(SERVER_CHANGE_KEY) || '';
-    } catch{}
+    } catch(error) {
+      console.error('Could not read what was kept for the reload', error);
+    }
     const savedHost = normalizeChoice(savedChoice);
 
     // With another server saved, a link without a host is refused before anything connects.
@@ -599,12 +610,12 @@ async function boot() {
     if(captured || startupFragment && savedHost !== DEFAULT_SERVER_HOST) {
       cancelCarriedPress(savedHost);
     }
-    if(savedHost && savedHost !== DEFAULT_SERVER_HOST &&
+    if((unreadableChoice || savedHost && savedHost !== DEFAULT_SERVER_HOST) &&
       (rejectedStartupFragment || captured && !captured.startsWith('#~Z'))) {
       const fragment = startupFragment || captured;
       const unreadable = fragment.startsWith('#~') && await isUnreadableLink(fragment);
       if(replaced()) return boot();
-      await dropWaitingLink(savedHost, unreadable, fragment);
+      await dropWaitingLink(savedHost || DEFAULT_SERVER_HOST, unreadable, fragment);
     } else if(unreadStartupFragment) {
       // Teagram's server keeps quiet about a link it rejects, but not about one it never read
       refuseServerLink('Teagram.Server.LinkUnopened', DEFAULT_SERVER_HOST);

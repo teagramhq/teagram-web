@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   config: undefined as {server: string, autoGuest: boolean},
   whileConfigLoads: undefined as () => void,
   linksRead: vi.fn(async() => {}),
+  cardDependencies: undefined as any,
   routerLinksRead: undefined as () => Promise<unknown>
 }));
 
@@ -73,6 +74,7 @@ vi.mock('@lib/crossServerFragmentBoot', () => ({
 }));
 vi.mock('../bootstrapServerCard', () => ({
   createServerCard: (dependencies: any) => {
+    mocks.cardDependencies = dependencies;
     const loading = mocks.whileCardLoads;
     if(!loading) return {
       saved: mocks.saved, change: mocks.change, own: mocks.own, blocked: mocks.blocked, release: mocks.release,
@@ -549,6 +551,40 @@ describe('"Try again" on a site locked to one server', () => {
     expect(mocks.blocked).toHaveBeenLastCalledWith(HOST, 'Teagram.Server.LoadFailed', expect.any(Function), undefined);
   }, 60_000);
 
+  it.each([
+    ['the request did not get through', 'Teagram.Server.LockedUnreachable', async() => {
+      const {ServerUnreachableError} = await import('@config/serverSelection');
+      return new ServerUnreachableError('offline');
+    }],
+    ['discovery failed on the server', 'Teagram.Server.LockedUnreachable', async() => new Error('Server discovery failed (503)')],
+    ['the server is no Teagram server', 'Teagram.Server.Unsupported', async() => new Error('Server discovery failed (404)')],
+    ['the configured name is no address', 'Teagram.Server.LoadFailed', async() => new Error('Enter a valid server host')]
+  ])('says what failed when %s', async(_name, key, failure) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.config = {server: HOST, autoGuest: false};
+    mocks.resolveServerProfile.mockImplementation(async() => { throw await failure(); });
+
+    await start();
+
+    expect(mocks.blocked).toHaveBeenLastCalledWith(HOST, key, expect.any(Function), undefined);
+  }, 60_000);
+
+  it('says that it could not connect when the socket does not open', async() => {
+    vi.stubGlobal('WebSocket', class {
+      constructor() {
+        throw new DOMException('blocked', 'SecurityError');
+      }
+    });
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.config = {server: HOST, autoGuest: false};
+    mocks.resolveServerProfile.mockResolvedValue({id: ID, server: discovered, pin: discovered.pin, pinState: 'match'});
+
+    await start();
+
+    expect(mocks.blocked).toHaveBeenLastCalledWith(HOST, 'Teagram.Server.LockedUnreachable', expect.any(Function), undefined);
+    expect(logged).toHaveBeenCalledWith('Could not open the WebSocket', expect.any(DOMException));
+  }, 60_000);
+
   it('says that the pin could not be stored, and connects once it can', async() => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.stubGlobal('WebSocket', class {
@@ -562,7 +598,11 @@ describe('"Try again" on a site locked to one server', () => {
     });
     localStorage.setItem(ACTIVE_SERVER_ID_KEY, ID);
     mocks.config = {server: HOST, autoGuest: false};
-    mocks.resolveServerProfile.mockRejectedValueOnce(new TypeError('offline'))
+    mocks.resolveServerProfile.mockImplementationOnce(async() => {
+      // the module registry is reset by now, so this is the class startup sees
+      const {ServerUnreachableError} = await import('@config/serverSelection');
+      throw new ServerUnreachableError('offline');
+    })
     .mockResolvedValue({id: ID, server: discovered, pin: discovered.pin, pinState: 'first-use'});
     mocks.writeServerPin.mockRejectedValueOnce(new DOMException('full', 'QuotaExceededError')).mockResolvedValue(undefined);
     await start();
@@ -642,6 +682,29 @@ describe('"Try again" on a site locked to one server', () => {
   }, 60_000);
 });
 
+describe('the socket check handed to the card', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('answers no, and says why, when the browser refuses to open the socket', async() => {
+    vi.stubGlobal('WebSocket', class {
+      constructor() {
+        throw new DOMException('blocked by connect-src', 'SecurityError');
+      }
+    });
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await start();
+
+    await expect(mocks.cardDependencies.probeWebSocket('wss://chat.example/apiws')).resolves.toBe(false);
+
+    expect(logged).toHaveBeenCalledWith('Could not open the WebSocket', expect.any(DOMException));
+  }, 60_000);
+});
+
 describe('a start that cannot read what is stored', () => {
   afterEach(() => {
     mocks.own.mockClear();
@@ -650,6 +713,36 @@ describe('a start that cannot read what is stored', () => {
     localStorage.clear();
     sessionStorage.clear();
   });
+
+  it('refuses a link, and says so once, when storage does not answer which server is saved', async() => {
+    mocks.own.mockClear();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const getItem = Storage.prototype.getItem;
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function(this: Storage, key: string) {
+      if(key === SERVER_CHOICE_KEY) throw new DOMException('denied', 'SecurityError');
+      return getItem.call(this, key);
+    });
+
+    const capture = await start((capture) => { capture.capturePrivateUsernameInviteFragment(INVITE); });
+
+    expect(logged).toHaveBeenCalledExactlyOnceWith('Could not read the saved server', expect.any(DOMException));
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+    expect(JSON.parse(sessionStorage.getItem(REFUSED))).toEqual({key: 'Teagram.Server.LinkUnopened', host: 'web.teagram.io'});
+    expect(mocks.own).toHaveBeenCalledOnce();
+  }, 60_000);
+
+  it('says that what was kept for the reload could not be read', async() => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const getItem = Storage.prototype.getItem;
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(function(this: Storage, key: string) {
+      if(key === SERVER_READY_KEY) throw new DOMException('denied', 'SecurityError');
+      return getItem.call(this, key);
+    });
+
+    await start();
+
+    expect(logged).toHaveBeenCalledWith('Could not read what was kept for the reload', expect.any(DOMException));
+  }, 60_000);
 
   it('says so when the saved server is no address', async() => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});

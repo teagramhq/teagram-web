@@ -33,10 +33,15 @@ export function refuseServerLink(key: RefusedServerLink, host: string) {
 export function getRefusedServerLink(server: string, consume?: boolean) {
   let refusal = refused;
   if(consume) refused = undefined;
+  let stored: string;
   try {
-    refusal ||= JSON.parse(sessionStorage.getItem(REFUSED_LINK_KEY) || 'null');
+    stored = sessionStorage.getItem(REFUSED_LINK_KEY);
+    refusal ||= JSON.parse(stored || 'null');
   } catch(error) {
-    console.error('Could not read the refused link', error);
+    // the name of the error only: a parse message quotes what was stored
+    console.error('Could not read the refused link', (error as Error).name);
+    // one was kept, so it is told, by the line that holds for this server
+    if(stored) refusal ||= {key: getRefusedServerLinkKey(server), host: server};
   }
 
   // also when it could not be read

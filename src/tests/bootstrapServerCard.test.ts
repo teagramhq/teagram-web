@@ -1,5 +1,5 @@
 import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
-import {OwnServerKeyError, OwnServerKeyListError, ServerUnreachableError, SERVER_CHOICE_KEY, ACTIVE_SERVER_ID_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_LOGIN_USERNAME_KEY, SERVER_READY_KEY, SERVER_PINS_KEY} from '@config/serverSelection';
+import {OwnServerKeyError, OwnServerKeyListError, ServerUnreachableError, SERVER_CHOICE_KEY, ACTIVE_SERVER_ID_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_LOGIN_USERNAME_KEY, SERVER_READY_KEY, SERVER_PINS_KEY, SERVER_USERNAME_DRAFT_KEY} from '@config/serverSelection';
 import {CROSS_SERVER_PROFILE_CONTEXT_KEY} from '@config/serverHost';
 import {storeUsernameDraft, storeUsernameToSubmit, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {chatLink, encodeFragmentLink, inviteLink} from './helpers/fragmentLink';
@@ -2566,6 +2566,34 @@ describe('a saved server that cannot be read', () => {
 
     const calls = vi.mocked(console.error).mock.calls.filter(([message]) => message === 'Could not read the saved server address');
     expect(calls).toHaveLength(logged);
+  });
+});
+
+describe('what the card cannot read', () => {
+  it('says why a saved value names no server', async() => {
+    localStorage.setItem(SERVER_CHOICE_KEY, 'not a server');
+    const {card} = await setup();
+
+    await card.change();
+
+    expect(console.error).toHaveBeenCalledWith('Could not parse the saved server address', 'Error');
+  });
+
+  it.each([
+    ['the server field', 'change'],
+    ['the card that connects after a reload', 'own']
+  ])('says on %s that a kept username could not be read', async(_name, open) => {
+    mocks.resolveServerProfile.mockReturnValue(later<ReturnType<typeof profile>>().promise);
+    const {card} = await setup();
+    const {isUsernameUnread} = await import('@helpers/serverUsername');
+    isUsernameUnread(true);
+    sessionStorage.setItem(SERVER_USERNAME_DRAFT_KEY, '{');
+
+    if(open === 'change') await card.change(OTHER);
+    else void card.own(OWN, {resume: true});
+
+    await vi.waitFor(() => expect(root().textContent).toContain('Could not save this server'));
+    isUsernameUnread(true);
   });
 });
 

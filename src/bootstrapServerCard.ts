@@ -19,13 +19,13 @@ import {
   SERVER_REGISTER_AFTER_SELECTION_KEY,
   SERVER_RESTORE_FOCUS_KEY,
   SERVER_TARGET_KEY,
-  serverFailureKey,
   ServerUnreachableError,
   storeSavedServerTarget,
   writeServerPin
 } from '@config/serverSelection';
 import type {DiscoveredServer, ServerPin} from '@config/serverSelection';
 import {isServiceWorkerForServer} from '@config/serverContext';
+import {discoveryErrorKey} from '@config/serverFailureKeys';
 import type {BootShellString} from '@config/bootShell';
 import {
   dropPrivateUsernameInvite,
@@ -41,6 +41,7 @@ import {
   cancelCarriedPress,
   storeUsernameDraft,
   storeUsernameToSubmit,
+  isUsernameUnread,
   takeUsernameDraft,
   takeUsernameToSubmit
 } from '@helpers/serverUsername';
@@ -86,20 +87,6 @@ function selectionError(error: unknown): BootShellString {
   if(/not allowed/i.test(code)) return 'Teagram.Server.AddressNotAllowed';
   if(/valid server host/i.test(code)) return 'Teagram.Server.AddressInvalid';
   return 'Teagram.Server.SaveFailed';
-}
-
-export function discoveryErrorKey(host: string, error: unknown): BootShellString {
-  const failure = serverFailureKey(error);
-  // only discovery of Teagram's own server writes its pin, which the browser can refuse
-  if(failure && (failure !== 'Teagram.Server.SaveFailed' || isOwnServerHost(host))) return failure;
-  const message = error instanceof Error ? error.message : '';
-  const status = /Server discovery failed \((\d+)\)/.exec(message);
-  if(status) return Number(status[1]) >= 500 ? 'Teagram.Server.Unreachable' : 'Teagram.Server.Unsupported';
-  if(/not a Teagram server/i.test(message)) return 'Teagram.Server.Unsupported';
-  // Teagram's own server is pinned by discovery, which fails where the browser can't do that safely
-  if(/safely confirm/.test(message)) return 'Teagram.Server.PinUnavailable';
-  // anything else may be a fault of the page, so its line names no network
-  return error instanceof ServerUnreachableError ? 'Teagram.Server.Unreachable' : 'Teagram.Server.LoadFailed';
 }
 
 // the fingerprints go to the console only
@@ -161,7 +148,9 @@ function isChoiceUnparseable() {
   try {
     normalizeServerHost(choice);
     return false;
-  } catch{
+  } catch(error) {
+    // the name of the error only: a parse message can quote what was stored
+    console.error('Could not parse the saved server address', (error as Error).name);
     return true;
   }
 }
@@ -784,7 +773,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     // a card to sign in on would read as being signed out
     else if(options.signedIn) view.update({...base(), busy: 'Teagram.Server.Connecting', usernameReadOnly: true});
     else view.update(base());
-    if(lost) view.patch({error: {key: 'Teagram.Server.SaveFailed'}});
+    if(lost || options.resume && isUsernameUnread()) view.patch({error: {key: 'Teagram.Server.SaveFailed'}});
     view.show(options.delay);
     dependencies.setServerSelectionPolicy();
     // under server.teagram.io, one that waits is dropped before it is contacted
@@ -1357,6 +1346,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     const other = !!saved && !isOwnServerHost(saved);
     const {view} = await field({saved, value: other ? saved : '', cancel: other && saved === connectedHost, baseline});
     if(saved && !view.username) view.username = takeUsernameDraft(saved);
+    if(isUsernameUnread()) view.patch({error: {key: 'Teagram.Server.SaveFailed'}});
     view.show();
     view.focusHost(true);
   }

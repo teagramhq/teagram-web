@@ -18,9 +18,20 @@ function store(key: string, host: string, username: string) {
   }
 }
 
+// a kept name that could not be read: the card says so, as for one that could not be kept
+let unread = false;
+
+// `consume` is the app's card's, where the name is typed again
+export function isUsernameUnread(consume?: boolean) {
+  const value = unread;
+  if(consume) unread = false;
+  return value;
+}
+
 function take(key: string, host: string) {
+  let stored: string;
   try {
-    const stored = sessionStorage.getItem(key);
+    stored = sessionStorage.getItem(key);
     // removed first: one that can't be parsed would otherwise be read again on every start
     sessionStorage.removeItem(key);
     const value = JSON.parse(stored || 'null');
@@ -28,6 +39,7 @@ function take(key: string, host: string) {
   } catch(error) {
     // the name of the error only: a parse message quotes what was stored
     console.error('Could not read the kept username', (error as Error).name);
+    unread ||= !!stored;
     return '';
   }
 }
