@@ -12,6 +12,7 @@ import {getServerSelectionAction, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_RE
 import {isCarriedInput, isUsernameUnread, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {getActiveServerHost, getActiveTurnstileSiteKey, getRuntimeServerId, isActiveGuestSignUpEnabled, isAutoGuestEnabled} from '@config/serverContext';
 import {DEFAULT_SERVER_HOST, DEMO_SERVER_HOST} from '@config/serverSelection';
+import {opensHostlessInvite} from '@config/serverHost';
 import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
 import cancelEvent from '@helpers/dom/cancelEvent';
 import classNames from '@helpers/string/classNames';
@@ -566,7 +567,8 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
             showError('inviteHostMismatch', registrationInviteHost);
             return;
           }
-          if(!registrationInviteHost && getRuntimeServerId() !== 'default') {
+          if(!registrationInviteHost && getRuntimeServerId() !== 'default' &&
+            !opensHostlessInvite(registrationInviteHost, getActiveServerHost())) {
             showError('invalidInvite');
             return;
           }
@@ -953,7 +955,9 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
         pendingV1InviteFragment = undefined;
         // refused where it was captured, with its own line
         if(parsedInvite?.host === DEFAULT_SERVER_HOST && server && !server.locked) return;
-        if(!parsedInvite?.host || parsedInvite.host !== getActiveServerHost()) {
+        const here = parsedInvite && (parsedInvite.host ? parsedInvite.host === getActiveServerHost() :
+          opensHostlessInvite(parsedInvite.host, getActiveServerHost()));
+        if(!here) {
           showError('invalidInvite');
           return;
         }

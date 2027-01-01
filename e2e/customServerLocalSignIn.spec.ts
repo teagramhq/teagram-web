@@ -461,7 +461,9 @@ async function setupGuestSignupFlow(options: {
   discoveryHost: string,
   directoryPrefix: string,
   // sees each of the app's sockets first; `true` keeps it from reaching the server
-  tapSocket?: (client: WebSocket) => boolean
+  tapSocket?: (client: WebSocket) => boolean,
+  // `discoveryHost` advertises its own socket, as server.teagram.io does to a page that saved it
+  ownSocket?: boolean
 }) {
   const turnstileRequests: string[] = [];
   const backendTraffic: Array<{kind: 'discovery' | 'websocket', host: string}> = [];
@@ -496,7 +498,7 @@ async function setupGuestSignupFlow(options: {
       void fetch(`${options.serverHttpUrl}${url.pathname}${url.search}`).then(async(upstreamResponse) => {
         let body = await upstreamResponse.text();
         const headers = Object.fromEntries(upstreamResponse.headers.entries());
-        if(host === CROSS_SERVER_HOST || host === CANCEL_SERVER_HOST) {
+        if(host === CROSS_SERVER_HOST || host === CANCEL_SERVER_HOST || options.ownSocket && host === options.discoveryHost) {
           const discovery = JSON.parse(body);
           discovery.websocket.endpoint = `wss://${host}/apiws`;
           body = JSON.stringify(discovery);
@@ -3488,7 +3490,9 @@ async function withOwnServer(
   testInfo: TestInfo,
   context: BrowserContext,
   tapSocket: (client: WebSocket) => boolean,
-  run: (app: {origin: string, discoveries: () => number}) => Promise<void>
+  run: (app: {origin: string, discoveries: () => number}) => Promise<void>,
+  // what the browser has saved before its first load
+  savedServer?: string
 ) {
   const serverHttpUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_HTTP_URL;
   const serverWebSocketUrl = process.env.TEAGRAM_CUSTOM_SERVER_TEST_WS_URL;
@@ -3504,11 +3508,17 @@ async function withOwnServer(
     serverWebSocketUrl,
     discoveryHost: DEFAULT_DISCOVERY_HOST,
     directoryPrefix: 'teagram-own-server-',
-    tapSocket
+    tapSocket,
+    ownSocket: savedServer === DEFAULT_DISCOVERY_HOST
   });
   try {
     await flow.prepareContext(context);
     await flow.routeContext(context);
+    if(savedServer) {
+      await context.addInitScript((server) => {
+        if(!localStorage.getItem('teagram.server-choice.v1')) localStorage.setItem('teagram.server-choice.v1', server);
+      }, savedServer);
+    }
     await run({origin: appOrigin.origin, discoveries: () => flow.discoveryDiagnostic().started});
   } finally {
     await context.close();
@@ -3642,8 +3652,13 @@ test('a key exchange refused at the limit succeeds on a later "Next", without a 
   });
 });
 
-for(const opened of ['a fresh page', 'an open sign-in tab'] as const) {
-  test(`an invite in ${opened} signs up over the worker of Teagram's own server`, async({page}, testInfo) => {
+for(const [opened, saved] of [
+  ['a fresh page', undefined],
+  ['an open sign-in tab', undefined],
+  ['a fresh page', DEFAULT_DISCOVERY_HOST]
+] as const) {
+  const name = saved ? `${opened} with ${saved} saved` : opened;
+  test(`an invite in ${name} signs up over the worker of Teagram's own server`, async({page}, testInfo) => {
     test.setTimeout(240_000);
     const handle = `own_invite_${randomUUID().replace(/-/g, '').slice(0, 8)}`;
     const secret = issueRegistrationInvite(handle);
@@ -3660,7 +3675,7 @@ for(const opened of ['a fresh page', 'an open sign-in tab'] as const) {
       const inviteLeaks = await watchInviteLeaks(page, [secret, fragment.slice(2)]);
       await captureWorkerTarget(page);
       await page.goto(`${origin}/?noServiceWorker=1${opened === 'a fresh page' ? fragment : ''}`, {waitUntil: 'domcontentloaded'});
-      await waitForAppSignInCard(page, APP_HOST);
+      await waitForAppSignInCard(page, saved || APP_HOST);
       if(opened === 'an open sign-in tab') await page.evaluate((hash) => { location.hash = hash; }, fragment);
 
       const auth = page.locator('#auth-pages');
@@ -3679,13 +3694,73 @@ for(const opened of ['a fresh page', 'an open sign-in tab'] as const) {
       // the address the visitor opened is the one request that may name it, and a fragment is never sent
       expect(await inviteLeaks()).toEqual([]);
       const target = await readWorkerTarget(page);
-      expect(target.endpoint).toBe(SERVER_WSS_ENDPOINT);
+      const socketHost = saved || SERVER_HOST;
+      expect(target.endpoint).toBe(`wss://${socketHost}/apiws`);
       const ownKey = createPublicKey(readFileSync(process.env.TWEB_OWN_SERVER_KEY_FILE!)).export({type: 'spki', format: 'der'});
       expect(target.publicKey.replace(/-----[^-]+-----|\s/g, '')).toBe(ownKey.toString('base64'));
-      expect(new Set(socketHosts)).toEqual(new Set([SERVER_HOST]));
-    });
+      expect(new Set(socketHosts)).toEqual(new Set([socketHost]));
+    }, saved);
   });
 }
+
+test('a message link without a host opens with server.teagram.io saved: in the open tab, a fresh one, and after signing in', async({page}, testInfo) => {
+  test.setTimeout(240_000);
+  const username = `link_check_${randomUUID().replace(/-/g, '').slice(0, 8)}`;
+
+  await withOwnServer(testInfo, page.context(), () => false, async({origin}) => {
+    const signIn = async(tab: Page) => {
+      await waitForAppSignInCard(tab, DEFAULT_DISCOVERY_HOST);
+      const auth = tab.locator('#auth-pages');
+      await auth.getByRole('textbox', {name: 'Username'}).fill(SERVER_USER);
+      await auth.getByRole('button', {name: 'Next', exact: true}).click();
+      await auth.locator('input[name="notsearch_password"]').fill(SERVER_PASSWORD);
+      await auth.getByRole('button', {name: 'Next', exact: true}).click();
+      await expect(tab.locator('#page-chats')).toBeVisible({timeout: 60_000});
+    };
+    const ready = (tab: Page) => tab.waitForFunction(() => (window as any).appImManager?.startupLink?.phase === 'ready');
+    const expectTarget = async(tab: Page) => {
+      const chat = tab.locator('#column-center .chat.active');
+      await expect(chat.locator('.chat-info .peer-title')).toHaveText('Link check', {timeout: 60_000});
+      // far above the chat's end, so only a jump to message 2 shows it
+      await expect(chat.locator('.bubble[data-mid]').filter({hasText: 'the linked message'})).toBeInViewport({timeout: 30_000});
+      await expect(tab.getByText('This link couldn\'t be opened in this browser.')).toHaveCount(0);
+      await expect.poll(() => new URL(tab.url()).hash).not.toContain('#~');
+    };
+
+    await page.goto(`${origin}/?noServiceWorker=1`, {waitUntil: 'domcontentloaded'});
+    await signIn(page);
+    await ready(page);
+
+    const fragment = await page.evaluate(async(username) => {
+      const {rootScope} = window as any;
+      const chatId = await rootScope.managers.appChatsManager.createChannel({title: 'Link check', about: '', broadcast: true});
+      await rootScope.managers.appChatsManager.updateUsername(chatId, username);
+      await rootScope.managers.appMessagesManager.sendText({peerId: -chatId, text: 'the linked message'});
+      for(let index = 0; index < 3; ++index) {
+        await rootScope.managers.appMessagesManager.sendText({peerId: -chatId, text: `later ${index}${'\nfiller'.repeat(60)}`});
+      }
+      const moduleUrl = new URL('/src/lib/fragmentLink.ts', window.location.origin).href;
+      const {encodeFragmentLink, createFragmentLink} = await import(moduleUrl);
+      return encodeFragmentLink(createFragmentLink({type: 2, username, messageId: BigInt(2)}));
+    }, username);
+
+    await page.evaluate((hash) => { location.hash = hash; }, fragment);
+    await expectTarget(page);
+
+    const fresh = await page.context().newPage();
+    await fresh.goto(`${origin}/?noServiceWorker=1${fragment}`, {waitUntil: 'domcontentloaded'});
+    await expectTarget(fresh);
+    await expect(fresh.getByRole('textbox', {name: 'Server address'})).toHaveCount(0);
+    await fresh.close();
+
+    await page.evaluate(() => (window as any).rootScope.managers.apiManager.logOut());
+    await expect(page.locator('#auth-pages')).toBeVisible({timeout: 60_000});
+    await page.goto('about:blank');
+    await page.goto(`${origin}/?noServiceWorker=1${fragment}`, {waitUntil: 'domcontentloaded'});
+    await signIn(page);
+    await expectTarget(page);
+  }, DEFAULT_DISCOVERY_HOST);
+});
 
 test('a link for Teagram\'s server opened after signing in on another server is refused with a toast', async({page}, testInfo) => {
   test.setTimeout(240_000);

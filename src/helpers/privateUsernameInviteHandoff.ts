@@ -2,6 +2,7 @@ import {createFragmentLink, decodeFragmentLink, encodeFragmentLink, fromHex, typ
 import {
   CROSS_SERVER_PROFILE_CONTEXT_KEY,
   DEFAULT_SERVER_HOST,
+  opensHostlessInvite,
   PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_KEY
 } from '@config/serverHost';
 import {
@@ -196,7 +197,7 @@ export function capturePrivateUsernameInviteAccountHandoff(
       return;
     }
     if(invite.type !== 5) return;
-    if(expectedHost && (invite.host ?? DEFAULT_SERVER_HOST) !== expectedHost) {
+    if(expectedHost && (invite.host ?? DEFAULT_SERVER_HOST) !== expectedHost && !opensHostlessInvite(invite.host, expectedHost)) {
       try {
         opener.postMessage({
           type: 'invite-secret-rejected',

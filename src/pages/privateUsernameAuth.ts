@@ -2,6 +2,7 @@ import type {AuthCheckPassword, AuthSendCode, AuthSignIn, AuthSignUp, HelpTermsO
 import App from '@config/app';
 import type {MTAppConfig} from '@/appConfig';
 import {getActiveServerHost, getRuntimeServerId} from '@config/serverContext';
+import {opensHostlessInvite} from '@config/serverHost';
 import {isPrivateUsernameCredentialError} from '@/pages/privateUsernameLoginState';
 import {getTurnstileSiteKey, invokeSignUpWithTurnstile, invokeTurnstileProtected} from '@/pages/turnstileSignup';
 import type {RequestTurnstileChallenge, TurnstileAction} from '@/pages/turnstileSignup';
@@ -128,7 +129,7 @@ export async function authenticatePrivateUsername(
     if(inviteHost && inviteHost !== getActiveServerHost()) {
       return {kind: 'inviteHostMismatch', host: inviteHost};
     }
-    if(!inviteHost && getRuntimeServerId() !== 'default') {
+    if(!inviteHost && getRuntimeServerId() !== 'default' && !opensHostlessInvite(inviteHost, getActiveServerHost())) {
       return {kind: 'invalidInvite'};
     }
   }

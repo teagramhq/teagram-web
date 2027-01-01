@@ -2,7 +2,7 @@ import {toast, toastNew} from '@components/toast';
 import {MAX_ACCOUNTS_FREE, MAX_ACCOUNTS_PREMIUM} from '@lib/accounts/constants';
 import AccountController from '@lib/accounts/accountController';
 import apiManagerProxy from '@lib/apiManagerProxy';
-import {DEFAULT_SERVER_HOST} from '@config/serverHost';
+import {DEFAULT_SERVER_HOST, opensHostlessInvite} from '@config/serverHost';
 import {getActiveServerHost, getActiveServerPin, getRuntimeServerId} from '@config/serverContext';
 import {resolvePrivateUsernameV1InviteSecret, restorePrivateUsernameV1InviteSecretForRetry, takePrivateUsernameV1InviteFromFragment, takePrivateUsernameV1InviteSecretFromFragment, type InviteSecret} from '@lib/fragmentLink';
 import {preparePrivateUsernameInviteAccountHandoff, type PrivateUsernameInviteAccountHandoff} from '@helpers/privateUsernameInviteHandoff';
@@ -22,10 +22,15 @@ function logInviteError(message: string, error: unknown) {
   console.error(message, error);
 }
 
+function isInviteForThisServer(inviteHost: string) {
+  if(inviteHost) return inviteHost === getActiveServerHost();
+  return getRuntimeServerId() === 'default' || opensHostlessInvite(inviteHost, getActiveServerHost());
+}
+
 export function handleSignedInInviteLink(inviteSecret: InviteSecret, source: 'v1', inviteHost?: string): Promise<void>;
 export function handleSignedInInviteLink(inviteSecret: string, source?: 'legacy'): Promise<void>;
 export async function handleSignedInInviteLink(inviteSecret: string, source: InviteSource = 'legacy', inviteHost?: string) {
-  if(source === 'v1' && (inviteHost ? inviteHost !== getActiveServerHost() : getRuntimeServerId() !== 'default')) return;
+  if(source === 'v1' && !isInviteForThisServer(inviteHost)) return;
 
   const [totalAccounts, hasSomeonePremium] = await Promise.all([
     AccountController.getTotalAccounts(),
@@ -141,7 +146,7 @@ export async function handleSignedInInviteLinks(legacySecret?: string, v1Fragmen
     if(secret) invite = {secret};
   }
   if(invite) {
-    if(invite.host ? invite.host !== getActiveServerHost() : getRuntimeServerId() !== 'default') return;
+    if(!isInviteForThisServer(invite.host)) return;
     await handleSignedInInviteLink(invite.secret, 'v1', invite.host).catch((error) => {
       logInviteError('handling signed-in invite link failed', error);
       toastNew({langPackKey: restorePrivateUsernameV1InviteSecretForRetry(invite!.secret, invite!.host) ? 'Teagram.Invite.Retry' : 'Teagram.Invite.RetryUnavailable'});

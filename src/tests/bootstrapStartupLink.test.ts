@@ -2,7 +2,7 @@ import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {ACTIVE_SERVER_ID_KEY, SERVER_CHANGE_KEY, SERVER_CHOICE_KEY, SERVER_LOGIN_USERNAME_KEY, SERVER_READY_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_USERNAME_DRAFT_KEY} from '@config/serverSelection';
 import {PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_KEY} from '@config/serverHost';
 import {storeUsernameToSubmit, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
-import {chatLink, inviteLink} from './helpers/fragmentLink';
+import {chatLink, encodeFragmentLink, inviteLink} from './helpers/fragmentLink';
 
 const mocks = vi.hoisted(() => ({
   // run once, as the startup link is validated or decoded
@@ -37,7 +37,8 @@ vi.mock('@config/deploymentConfig', () => ({
 }));
 vi.mock('@config/serverSelection', async(importOriginal) => ({
   ...await importOriginal<typeof import('@config/serverSelection')>(),
-  isServerSelectionOrigin: (host: string) => host !== 'chat.example',
+  // the dev page stands in for web.teagram.io
+  isServerSelectionOrigin: (host: string) => host === location.hostname || host === 'web.teagram.io',
   getSavedServerTarget: mocks.getSavedServerTarget,
   resolveServerProfile: mocks.resolveServerProfile,
   writeServerPin: mocks.writeServerPin
@@ -276,9 +277,9 @@ describe('a link opened while the server card loads, with another server saved',
 
   it.each([
     ['a chat link', 'chat.example', OLDER, REFUSED_LINE],
-    ['a chat link', 'server.teagram.io', OLDER, UNOPENED_LINE],
+    ['a chat link that names web.teagram.io', 'server.teagram.io', chatLink('web.teagram.io'), UNOPENED_LINE],
     ['an invite', 'chat.example', INVITE, REFUSED_LINE],
-    ['an invite', 'server.teagram.io', INVITE, UNOPENED_LINE],
+    ['a code that cannot be read', 'server.teagram.io', '#~RQ', UNOPENED_LINE],
     ['an invite that names web.teagram.io', 'chat.example', inviteLink('web.teagram.io'), REFUSED_LINE],
     ['an invite that names web.teagram.io', 'server.teagram.io', inviteLink('web.teagram.io'), UNOPENED_LINE]
   ])('drops %s and says so before %s is contacted', async(_name, host, link, [key, line]) => {
@@ -301,6 +302,28 @@ describe('a link opened while the server card loads, with another server saved',
     expect(JSON.parse(sessionStorage.getItem(REFUSED))).toEqual({key, host});
     // the card shows after a moment
     await vi.waitFor(() => expect(document.body.textContent).toContain(line), {timeout: 5_000});
+  }, 60_000);
+
+  it.each([
+    ['a chat link', OLDER],
+    ['an invite', INVITE]
+  ])('keeps %s without a host for server.teagram.io, saved', async(_name, link) => {
+    localStorage.setItem(SERVER_CHOICE_KEY, 'server.teagram.io');
+    let capture: typeof import('@helpers/capturePrivateUsernameInvite');
+    mocks.whileCardLoads = () => {
+      if(!capture.capturePrivateUsernameInviteFragment(link)) open(link);
+    };
+    let atDiscovery: string[];
+    mocks.resolveServerProfile.mockImplementation(() => {
+      atDiscovery = [location.hash, capture.getCapturedPrivateUsernameInvite()];
+      return new Promise(() => {});
+    });
+
+    void start((_capture) => capture = _capture);
+
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled(), {timeout: 30_000});
+    expect(atDiscovery).toEqual(link === INVITE ? ['', INVITE] : [link, undefined]);
+    expect(sessionStorage.getItem(REFUSED)).toBeNull();
   }, 60_000);
 
   it.each([
@@ -375,6 +398,71 @@ describe('a link opened while the server card loads, with another server saved',
     expect(capture.getCapturedPrivateUsernameInvite()).toBe(invite);
     // the card is given no copy of the code
     expect(given).not.toContain(invite);
+  }, 60_000);
+});
+
+describe('a startup link of each type, by the saved server', () => {
+  beforeEach(() => {
+    mocks.whileCardLoads = mocks.whileConfigLoads = mocks.duringValidation = mocks.duringDecode = undefined;
+    mocks.saved.mockReset();
+    mocks.own.mockReset();
+  });
+
+  afterEach(() => {
+    forgetActiveServer();
+    localStorage.clear();
+    sessionStorage.clear();
+    open('');
+  });
+
+  const links = (host?: string): [number, string][] => [
+    [1, encodeFragmentLink({type: 1, host, username: 'alice'})],
+    [2, encodeFragmentLink({type: 2, host, username: 'qa_link_check_1222', messageId: BigInt(2)})],
+    [3, encodeFragmentLink({type: 3, host, channelId: BigInt(5), messageId: BigInt(2)})],
+    [4, chatLink(host)],
+    [5, inviteLink(host)],
+    [6, encodeFragmentLink({type: 6, host, shortName: 'stickers'})],
+    [7, encodeFragmentLink({type: 7, host, shortName: 'emoji'})]
+  ];
+
+  // what the server's card finds of the link: it is the first thing to contact the server
+  async function startWith(saved: string, type: number, link: string) {
+    localStorage.setItem(SERVER_CHOICE_KEY, saved);
+    let capture: typeof import('@helpers/capturePrivateUsernameInvite');
+    let found: [string, string];
+    const card = async() => { found = [location.hash, capture.getCapturedPrivateUsernameInvite()]; };
+    mocks.saved.mockImplementation(card);
+    mocks.own.mockImplementation(card);
+    if(type !== 5) open(link);
+
+    await start((_capture) => {
+      capture = _capture;
+      if(type === 5) capture.capturePrivateUsernameInviteFragment(link);
+    });
+
+    const [address, invite] = found;
+    return type === 5 ? invite : address;
+  }
+
+  it.each(['web.teagram.io', 'server.teagram.io'].flatMap((saved) => links().map(([type, link]) => [saved, type, link] as const)))(
+    'keeps one without a host for %s, type %s', async(saved, type, link) => {
+      expect(await startWith(saved, type, link)).toBe(link);
+
+      expect(sessionStorage.getItem(REFUSED)).toBeNull();
+    }, 60_000);
+
+  const others = ['server.teagram.io:443', 'server.teagram.io.example.org', 'notserver.teagram.io', 'chat.example'];
+  it.each(others.flatMap((saved) => links().map(([type, link]) => [saved, type, link] as const)))(
+    'drops one before %s is contacted, type %s', async(saved, type, link) => {
+      expect(await startWith(saved, type, link) || '').toBe('');
+
+      expect(JSON.parse(sessionStorage.getItem(REFUSED))).toEqual({key: 'Teagram.Server.LinkRefused', host: saved});
+    }, 60_000);
+
+  it.each(links('web.teagram.io'))('refuses one of type %s that names web.teagram.io with server.teagram.io saved', async(type, link) => {
+    expect(await startWith('server.teagram.io', type, link) || '').toBe('');
+
+    expect(JSON.parse(sessionStorage.getItem(REFUSED))).toEqual({key: 'Teagram.Server.LinkUnopened', host: 'server.teagram.io'});
   }, 60_000);
 });
 

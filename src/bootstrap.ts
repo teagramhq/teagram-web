@@ -1,6 +1,6 @@
 import './serverPicker.scss';
 import {fetchTeagramDeploymentConfig} from '@config/deploymentConfig';
-import {hasCrossServerProfileContext, hasPrivateUsernameInviteAccountProfileContext} from '@config/serverHost';
+import {HOSTLESS_LINK_HOST, hasCrossServerProfileContext, hasPrivateUsernameInviteAccountProfileContext} from '@config/serverHost';
 import {
   ACTIVE_SERVER_ID_KEY,
   DEFAULT_SERVER_HOST,
@@ -35,7 +35,7 @@ import {
   subscribeToCapturedPrivateUsernameInviteFragment
 } from '@helpers/capturePrivateUsernameInvite';
 import type {PrivateUsernameInviteAccountProfileContext} from '@helpers/privateUsernameInviteAccountHandoff';
-import {dropWaitingLink, isUnreadableLink, refuseOpenedLinks, refuseServerLink} from '@helpers/refusedServerLink';
+import {dropWaitingLink, isUnreadableLink, opensWithoutHost, refuseOpenedLinks, refuseServerLink} from '@helpers/refusedServerLink';
 import {cancelCarriedPress, storeUsernameDraft, takeUsernameDraft} from '@helpers/serverUsername';
 import {hotListen} from '@helpers/hotModule';
 import {getCurrentAccount} from '@lib/accounts/getCurrentAccount';
@@ -603,14 +603,21 @@ async function boot() {
     }
     const savedHost = normalizeChoice(savedChoice);
 
+    // a link without a host that the saved server opens, as web.teagram.io does
+    let opensHere = false;
+    if(savedHost === HOSTLESS_LINK_HOST && startupFragment) {
+      opensHere = await opensWithoutHost(startupFragment, savedHost);
+      if(replaced()) return boot();
+    }
+
     // With another server saved, a link without a host is refused before anything connects.
     let captured = getCapturedPrivateUsernameInvite();
     // As a link that arrives now does, so does one that startup finds: an invite never outlives its
     // page, and only a chat link for Teagram's server can have stayed in the address across a reload
-    if(captured || startupFragment && savedHost !== DEFAULT_SERVER_HOST) {
+    if(captured || startupFragment && savedHost !== DEFAULT_SERVER_HOST && !opensHere) {
       cancelCarriedPress(savedHost);
     }
-    if((unreadableChoice || savedHost && savedHost !== DEFAULT_SERVER_HOST) &&
+    if(!opensHere && (unreadableChoice || savedHost && savedHost !== DEFAULT_SERVER_HOST) &&
       (rejectedStartupFragment || captured && !captured.startsWith('#~Z'))) {
       const fragment = startupFragment || captured;
       const unreadable = fragment.startsWith('#~') && await isUnreadableLink(fragment);

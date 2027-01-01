@@ -40,7 +40,10 @@ export async function validateStartupFragment(fragment: string, config: TeagramD
   if(/^#~R[Q-Za-f]/.test(fragment)) return false;
 
   let isDefaultServer = true;
+  // the server the page is to connect to, which a link without a host may open on
+  let serverHost: string;
   if(config) {
+    serverHost = config.server;
     isDefaultServer = config.server === DEFAULT_SERVER_HOST;
   } else if(isServerSelectionOrigin(pageHost)) {
     let savedChoice = '';
@@ -49,7 +52,8 @@ export async function validateStartupFragment(fragment: string, config: TeagramD
     } catch{}
     if(savedChoice) {
       try {
-        isDefaultServer = isServerSelectionOrigin(normalizeServerHost(savedChoice));
+        serverHost = normalizeServerHost(savedChoice);
+        isDefaultServer = isServerSelectionOrigin(serverHost);
       } catch(error) {
         log.error('Could not parse saved server choice for fragment validation', error);
         isDefaultServer = false;
@@ -57,7 +61,7 @@ export async function validateStartupFragment(fragment: string, config: TeagramD
     }
   }
 
-  return validateFragmentLink(fragment, isDefaultServer);
+  return validateFragmentLink(fragment, isDefaultServer, serverHost);
 }
 
 export async function clearIfCurrent(fragment: string, validation: Promise<boolean | undefined>) {
@@ -67,7 +71,7 @@ export async function clearIfCurrent(fragment: string, validation: Promise<boole
 }
 
 // `undefined` is a link that was not read, as the decoder did not load: it is rejected all the same
-export async function validateFragmentLink(fragment: string, isDefaultServer: boolean) {
+export async function validateFragmentLink(fragment: string, isDefaultServer: boolean, serverHost?: string) {
   if(!mayLoadFragmentDecoder(fragment)) return false;
   const decoder = await tryLoadDecoder();
   if(!decoder) return;
@@ -83,5 +87,5 @@ export async function validateFragmentLink(fragment: string, isDefaultServer: bo
   }
   if(link.type === 5) return !!link.host && link.host !== DEFAULT_SERVER_HOST;
   if(link.host && link.host !== DEFAULT_SERVER_HOST) return true;
-  return isDispatchableFragment(fragment, isDefaultServer);
+  return isDispatchableFragment(fragment, isDefaultServer, serverHost);
 }

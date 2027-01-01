@@ -11,7 +11,8 @@ import {
 } from '@helpers/capturePrivateUsernameInvite';
 import {getActiveServerHost, getRuntimeServerId} from '@config/serverContext';
 import {getServerSelectionAction} from '@config/serverSelection';
-import {getRefusedServerLinkKey, isForTeagramServer, refuseServerLink} from '@helpers/refusedServerLink';
+import {getRefusedServerLinkKey, isForTeagramServer, isUnreadableLink, refuseServerLink} from '@helpers/refusedServerLink';
+import {opensHostlessInvite} from '@config/serverHost';
 
 // the server a stored secret is for: it goes to no other one
 const INVITE_SECRET_HOST_SESSION_KEY = 'teagram-invite-secret-host';
@@ -58,6 +59,7 @@ export function capturePrivateUsernameInviteSecretFromFragment() {
     return;
   }
   v1InviteFragment = fragment;
+  refuseUnreadableInvite(fragment);
 }
 
 // consumes a taken invite, and with it the pending flag. Another one captured meanwhile stays held
@@ -130,13 +132,13 @@ export function subscribeToRefusedPrivateUsernameInvite(listener: () => void) {
   return () => { refusedInviteListeners.delete(listener); };
 }
 
-// `#~Z` names its host, which takes the decoder to read
-async function refuseInviteNamingTeagram(fragment: string) {
+// Drops an invite that was taken as it arrived, once reading it shows that this server can't have it
+async function refuseTakenInvite(fragment: string, isRefused: () => Promise<boolean | void>) {
   const capture = getPrivateUsernameInviteCaptureCount();
   const chatLink = chatLinksOpened;
   const press = signInPresses;
   // a decoder that does not load leaves it to whoever reads the invite, which says so
-  if(!await isForTeagramServer(fragment).catch((error) => console.error('Could not read the invite', error))) return;
+  if(!await isRefused()) return;
   clearPrivateUsernameV1InviteFragment(fragment);
   // not told when a newer invite arrived meanwhile, which stays held
   if(capture !== getPrivateUsernameInviteCaptureCount()) return;
@@ -144,6 +146,21 @@ async function refuseInviteNamingTeagram(fragment: string) {
   if(chatLink !== chatLinksOpened) getCapturedPrivateUsernameInvite(true);
   // a newer press is told about the link, and runs on
   else refuseTeagramInvite(press === signInPresses);
+}
+
+// `#~Z` names its host, which takes the decoder to read
+function refuseInviteNamingTeagram(fragment: string) {
+  if(!fragment.startsWith('#~Z') || !canChooseServer()) return;
+  void refuseTakenInvite(fragment, () => isForTeagramServer(fragment)
+  .catch((error) => console.error('Could not read the invite', error)))
+  .catch((error) => console.error('Could not refuse the invite', error));
+}
+
+// one without a host that server.teagram.io takes is still refused there when it can't be read
+function refuseUnreadableInvite(fragment: string) {
+  if(fragment.startsWith('#~Z') || !opensHostlessInvite(undefined, getActiveServerHost()) || !canChooseServer()) return;
+  void refuseTakenInvite(fragment, () => isUnreadableLink(fragment))
+  .catch((error) => console.error('Could not refuse the invite', error));
 }
 
 subscribeToCapturedPrivateUsernameInviteFragment((fragment) => {
@@ -155,9 +172,8 @@ subscribeToCapturedPrivateUsernameInviteFragment((fragment) => {
     v1InviteFragment = fragment;
     // a listener reads what it is handed, so a reserved one is announced once it is released
     if(!isPrivateUsernameInviteReserved(fragment)) v1InviteFragmentListeners.forEach((listener) => listener(fragment));
-    if(fragment.startsWith('#~Z') && canChooseServer()) {
-      void refuseInviteNamingTeagram(fragment).catch((error) => console.error('Could not refuse the invite', error));
-    }
+    refuseInviteNamingTeagram(fragment);
+    refuseUnreadableInvite(fragment);
   } else if(V1_INVITE_PREFIX.test(fragment) && !fragment.startsWith('#~Z') && canChooseServer()) {
     refuseTeagramInvite();
   }
@@ -175,7 +191,8 @@ function isInviteForActiveServerKind(fragment: string) {
   // R is hostless and Z carries a host; exact host matching stays in the deferred decoder/auth flow.
   const inviteHasHost = fragment.startsWith('#~Z');
   const activeServerIsCustom = getRuntimeServerId() !== 'default';
-  return inviteHasHost === activeServerIsCustom;
+  return inviteHasHost === activeServerIsCustom ||
+    !inviteHasHost && opensHostlessInvite(undefined, getActiveServerHost());
 }
 
 export function isPrivateUsernameV1InviteFragment(fragment: string) {

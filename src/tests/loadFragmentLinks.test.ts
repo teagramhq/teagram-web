@@ -123,7 +123,7 @@ describe('fragment opener loading', () => {
     const linkOpener = await loadFragmentLinks('#~QQHDpNc', true);
 
     expect(linkOpener).toHaveProperty('openFragmentHash');
-    expect(mocks.decoderChecked).toHaveBeenCalledWith('#~QQHDpNc', true);
+    expect(mocks.decoderChecked).toHaveBeenCalledWith('#~QQHDpNc', true, undefined);
   });
 
   it('decodes an invite secret without loading the chat opener', async() => {
