@@ -1,4 +1,4 @@
-import {readFileSync} from 'node:fs';
+import {readdirSync, readFileSync} from 'node:fs';
 import {parseSync, traverse} from '@babel/core';
 import lang from '@/lang';
 import langSign from '@/langSign';
@@ -183,7 +183,7 @@ const STILL_SAYS_TELEGRAM: {[reason: string]: string[]} = {
     'ConferenceCall.Join.TextInviter',
     'ConferenceCall.Unsupported'
   ],
-  'stories: the server does not take new ones': [
+  'stories: the server takes none, so this never shows, and a feature it lacks keeps its text rather than naming Teagram\'s apps': [
     'Story.Unsupported'
   ],
   'phone numbers and sign-up notices: accounts have a username only': [
@@ -230,22 +230,108 @@ function saysTelegram() {
   .map(([key]) => key);
 }
 
+// * the same for the texts written straight into the sources, outside the language files
+const WRITTEN_IN_SOURCE: {[reason: string]: {[path: string]: string[]}} = {
+  'names Telegram itself: a sticker pack is imported from it': {
+    'src/components/popups/stickerPackImport.tsx': [
+      'Could not load saved Telegram bot token',
+      'Could not save Telegram bot token'
+    ],
+    'src/helpers/telegramStickerPackImport.ts': [
+      'A Telegram sticker file is too large to import.',
+      'Could not download Telegram sticker file',
+      'Could not prepare a Telegram sticker file.',
+      'Could not reach Telegram Bot API',
+      'Could not read Telegram sticker download',
+      'Enter a public Telegram sticker or custom-emoji pack link.',
+      'Enter a valid Telegram bot token.',
+      'Telegram did not return a downloadable file path.',
+      'Telegram did not return a downloadable sticker.',
+      'Telegram did not return a pack title.',
+      'Telegram did not return a sticker pack.',
+      'Telegram did not return custom emoji identifiers for this pack.',
+      'Telegram did not return custom emoji stickers.',
+      'Telegram did not return every custom emoji sticker.',
+      'Telegram file download failed (HTTP ',
+      'Telegram request failed (HTTP ',
+      'Telegram response host did not match the Telegram API.',
+      'Telegram returned a redirect, which is not allowed.',
+      'Telegram returned a response without a valid URL.',
+      'Telegram returned an empty sticker file.',
+      'Telegram returned an error: ',
+      'Telegram returned an invalid file size.',
+      'Telegram returned an unreadable response.',
+      'Telegram returned an unsafe file path.',
+      'Telegram returned invalid sticker information.',
+      'This Telegram link does not point to a supported pack type.',
+      'This Telegram pack contains an unsupported file format.',
+      'This Telegram pack contains files Teagram cannot import.',
+      'This Telegram pack exceeds the 110 MB download limit.',
+      'This Telegram pack has no stickers.',
+      'This Telegram pack has too many stickers to import.'
+    ],
+    'src/helpers/telegramStickerPackTokenStorage.ts': [
+      'Enter a valid Telegram bot token.'
+    ],
+    'src/lib/mainWorker/telegramStickerPackTokenStorageManager.ts': [
+      'Could not remove the saved Telegram bot token.',
+      'Could not save the Telegram bot token.',
+      'Enter a valid Telegram bot token.'
+    ]
+  },
+  'never shown: identifiers, and the error of a build that targets Telegram': {
+    'src/lib/mtproto/dcConfigurator.ts': [
+      '[MT] private route requested for a Telegram target'
+    ],
+    'src/lib/richTextProcessor/index.ts': [
+      'Telegram'
+    ],
+    'src/lib/richTextProcessor/wrapRichText.ts': [
+      'Telegram'
+    ],
+    'src/lib/settingsSearch/generated.ts': [
+      'AppStickersAndEmojiTab:Telegram.InstalledStickerPacksController'
+    ]
+  }
+};
+
+// * the language files have their own list; tests, sandboxes and vendored code ship no text to a user
+const NOT_SCANNED = /^src\/(tests|vendor|scripts|components\/popupSandbox|components\/bubbleSandbox)\/|\/testData\.ts$|^src\/(lang|langSign)\.ts$/;
+
+function writtenInSource() {
+  const keys = new Set(Object.keys({...lang, ...langSign}));
+  const found = readdirSync('src', {recursive: true, encoding: 'utf8'})
+  .map((file) => 'src/' + file.replace(/\\/g, '/'))
+  .filter((path) => /\.tsx?$/.test(path) && !NOT_SCANNED.test(path))
+  .flatMap((path) => {
+    const source = readFileSync(path, 'utf8');
+    // * only a file that has the name at all is parsed
+    if(!/\bTelegram\b/.test(source)) return [];
+    return literalsNamingTelegram(source, path.endsWith('.tsx'))
+    .filter((text) => !keys.has(text))
+    .map((text) => `${path}: ${text}`);
+  });
+
+  return [...new Set(found)].sort();
+}
+
 // * the strings and template texts of a source that name Telegram, wherever in them the name stands
-function literalsNamingTelegram(source: string) {
+function literalsNamingTelegram(source: string, tsx = false) {
   const found: string[] = [];
   const check = (text: string) => {
     if(/\bTelegram\b/.test(text)) found.push(text);
   };
 
   const ast = parseSync(source, {
-    filename: 'source.ts',
+    filename: 'source.tsx',
     babelrc: false,
     configFile: false,
-    parserOpts: {plugins: ['typescript', 'decorators-legacy']}
+    parserOpts: {plugins: tsx ? ['typescript', 'jsx', 'decorators-legacy'] : ['typescript', 'decorators-legacy']}
   });
   traverse(ast, {
     StringLiteral: ({node}) => check(node.value),
-    TemplateElement: ({node}) => check(node.value.cooked)
+    TemplateElement: ({node}) => check(node.value.cooked),
+    JSXText: ({node}) => check(node.value)
   });
   return found;
 }
@@ -263,12 +349,21 @@ describe('the web app calls itself Teagram', () => {
     expect(allowed.filter((key, index) => allowed.indexOf(key) !== index)).toEqual([]);
   });
 
+  it('writes Telegram straight into a source only in the listed texts, and lists none that is gone', () => {
+    const listed = Object.values(WRITTEN_IN_SOURCE)
+    .flatMap((files) => Object.entries(files))
+    .flatMap(([path, texts]) => texts.map((value) => `${path}: ${value}`));
+
+    expect(writtenInSource()).toEqual([...listed].sort());
+  });
+
   it.each([
-    'src/lib/serviceWorker/push.ts',
-    'src/lib/appManagers/apiUpdatesManager.ts',
-    'src/lib/appManagers/appMessagesManager.ts'
-  ])('writes no Telegram name into a notification or message from %s', (path) => {
-    expect(literalsNamingTelegram(readFileSync(path, 'utf8'))).toEqual([]);
+    'index.html',
+    'public/index.html',
+    'public/site.webmanifest',
+    'public/site_apple.webmanifest'
+  ])('names Telegram in %s only as the protocol', (path) => {
+    expect(readFileSync(path, 'utf8')).not.toMatch(/Telegram(?! protocol)/);
   });
 
   it('finds the name in the middle of a string or template, and not in code or comments', () => {

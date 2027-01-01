@@ -36,6 +36,9 @@ type MyInputNotifyPeer =
   InputNotifyPeer.inputNotifyUsers['_'] |
   InputNotifyPeer.inputNotifyChats['_'] |
   InputNotifyPeer.inputNotifyBroadcasts['_'];
+/** The names this client's sounds are read under: they are written as `sound` and `stories_sound` */
+type ReadSounds = Pick<PeerNotifySettings.peerNotifySettings, 'other_sound' | 'stories_other_sound'>;
+
 export class AppNotificationsManager extends AppManager {
   private peerSettings = {
     notifyPeer: {} as {[peerId: string]: ImSadAboutIt},
@@ -143,11 +146,15 @@ export class AppNotificationsManager extends AppManager {
       _: convertInputKeyToKey(peer._)
     };
 
+    const {other_sound, stories_other_sound} = settings as InputPeerNotifySettings & ReadSounds;
     this.apiUpdatesManager.processLocalUpdate({
       _: 'updateNotifySettings',
       peer: notifyPeer,
       notify_settings: {
         ...settings,
+        // * kept as it would be read back: a save before the server's echo takes the sound from there
+        other_sound: settings.sound ?? other_sound,
+        stories_other_sound: settings.stories_sound ?? stories_other_sound,
         _: 'peerNotifySettings'
       }
     });
@@ -158,8 +165,7 @@ export class AppNotificationsManager extends AppManager {
 
     // * sounds are read per platform and written as one, this client's being the `other` one (as in tdesktop):
     // * settings copied from what was read keep theirs, which the server would otherwise reset
-    const {other_sound, stories_other_sound} = settings as InputPeerNotifySettings &
-      Pick<PeerNotifySettings.peerNotifySettings, 'other_sound' | 'stories_other_sound'>;
+    const {other_sound, stories_other_sound} = settings as InputPeerNotifySettings & ReadSounds;
     const inputSettings: InputPeerNotifySettings = {
       ...settings,
       sound: settings.sound ?? other_sound,

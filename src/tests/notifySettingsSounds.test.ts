@@ -1,6 +1,6 @@
 import {describe, expect, it, vi} from 'vitest';
 import {AppNotificationsManager} from '@appManagers/appNotificationsManager';
-import type {InputNotifyPeer, InputPeerNotifySettings, NotificationSound} from '@layer';
+import type {InputNotifyPeer, InputPeerNotifySettings, NotificationSound, PeerNotifySettings, Update} from '@layer';
 import '@helpers/peerIdPolyfill';
 
 const peer: InputNotifyPeer = {_: 'inputNotifyUsers'};
@@ -69,5 +69,32 @@ describe('saving notification settings', () => {
     expect(kept).not.toHaveProperty('stories_other_sound');
     expect(kept.mute_until).toBe(100);
     expect(invokeApi).toHaveBeenCalledTimes(local ? 0 : 1);
+  });
+
+  it('sends the sounds written last when the next save comes before the server answers', async() => {
+    const manager = Object.create(AppNotificationsManager.prototype) as AppNotificationsManager;
+    const invokeApi = vi.fn(async() => true);
+    let kept: PeerNotifySettings = {_: 'peerNotifySettings', other_sound: none, stories_other_sound: none};
+    Object.assign(manager as any, {
+      apiManager: {invokeApi},
+      apiUpdatesManager: {processLocalUpdate: (update: Update.updateNotifySettings) => { kept = update.notify_settings; }},
+      getNotifySettings: async() => kept
+    });
+    const ofSelf = {_: 'inputNotifyPeer', peer: {_: 'inputPeerSelf'}} as const;
+
+    await manager.editNotifySettings(ofSelf, {sound: byDefault, stories_sound: byDefault});
+    await manager.editNotifySettings(ofSelf, {mute_until: 5});
+
+    expect((invokeApi.mock.calls[1] as any)[1].settings).toMatchObject({sound: byDefault, stories_sound: byDefault, mute_until: 5});
+  });
+
+  it('keeps the read sounds of a copy that is only kept locally', () => {
+    const manager = Object.create(AppNotificationsManager.prototype) as AppNotificationsManager;
+    const processLocalUpdate = vi.fn();
+    Object.assign(manager as any, {apiUpdatesManager: {processLocalUpdate}});
+
+    manager.generateLocalNotifySettingsUpdate(peer, {_: 'inputPeerNotifySettings', other_sound: none} as InputPeerNotifySettings);
+
+    expect(processLocalUpdate.mock.calls[0][0].notify_settings.other_sound).toEqual(none);
   });
 });
