@@ -2,12 +2,12 @@ import {beforeEach, describe, expect, it, vi} from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   buildFragmentLinkURL: vi.fn(async(link: {type: number, username: string}) => `https://web.teagram.io/#~${link.username}`),
-  loadFragmentLinks: vi.fn(),
+  loadFragmentLinkBuilders: vi.fn(),
   getPeerTitle: vi.fn(async() => 'Example channel'),
   toastNew: vi.fn()
 }));
 
-vi.mock('@helpers/loadFragmentLinks', () => ({loadFragmentLinks: mocks.loadFragmentLinks}));
+vi.mock('@helpers/loadFragmentLinkBuilders', () => ({loadFragmentLinkBuilders: mocks.loadFragmentLinkBuilders}));
 vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
 vi.mock('@lib/solidjs/hotReloadGuard', () => ({useHotReloadGuard: () => ({getPeerTitle: mocks.getPeerTitle})}));
 vi.mock('@lib/logger', () => ({logger: () => ({error: vi.fn()})}));
@@ -48,7 +48,7 @@ import {render} from 'solid-js/web';
 
 describe('admin log username link copy text', () => {
   beforeEach(() => {
-    mocks.loadFragmentLinks.mockReset().mockResolvedValue({
+    mocks.loadFragmentLinkBuilders.mockReset().mockResolvedValue({
       buildFragmentLinkURL: mocks.buildFragmentLinkURL,
       buildFragmentLinkURLOrReport: async(getLink: () => {type: number, username: string}, onError?: () => void) => {
         try {
@@ -117,7 +117,7 @@ describe('admin log username link copy text', () => {
   });
 
   it('reports when the link chunk fails to load', async() => {
-    mocks.loadFragmentLinks.mockRejectedValueOnce(new Error('link chunk failed to load'));
+    mocks.loadFragmentLinkBuilders.mockRejectedValueOnce(new Error('link chunk failed to load'));
     const container = document.createElement('div');
     const dispose = render(() => createComponent(AdminLogUsernameLink, {username: 'alice'}), container);
 

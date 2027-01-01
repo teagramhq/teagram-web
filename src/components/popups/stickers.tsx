@@ -20,7 +20,6 @@ import emoticonsDropdown from '@components/emoticonsDropdown';
 import ButtonMenuToggle from '@components/buttonMenuToggle';
 import {copyTextToClipboard} from '@helpers/clipboard';
 import {setStickerSetLinkPrefix} from '@helpers/stickerSetLink';
-import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
 import {logger} from '@lib/logger';
 import wrapRichText from '@lib/richTextProcessor/wrapRichText';
 import {DEBUG} from '@config/debug';
@@ -198,7 +197,9 @@ export default function showStickersPopup(
       try {
         const config = await managers.apiManager.getConfig();
         if(!setStickerSetLinkPrefix(config.me_url_prefix)) throw new Error('Invalid sticker set link prefix');
-        const {createStickerSetShareLink} = await loadFragmentLinks();
+        // a failed chunk load is retried once
+        const load = () => import('@lib/stickerSetShareLink');
+        const {createStickerSetShareLink} = await load().catch(load);
         setShareLinks(await Promise.all(rawSets.map((set) => createStickerSetShareLink(config.me_url_prefix, set.set.short_name, !!isEmojis))));
       } catch(err) {
         stickersPopupLogger.error('Could not create sticker set share links', err);
