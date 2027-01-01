@@ -71,21 +71,65 @@ describe('saving notification settings', () => {
     expect(invokeApi).toHaveBeenCalledTimes(local ? 0 : 1);
   });
 
-  it('sends the sounds written last when the next save comes before the server answers', async() => {
+  const ofSelf = {_: 'inputNotifyPeer', peer: {_: 'inputPeerSelf'}} as const;
+
+  // * a manager whose server answers when the test says so
+  function withHeldAnswers() {
     const manager = Object.create(AppNotificationsManager.prototype) as AppNotificationsManager;
-    const invokeApi = vi.fn(async() => true);
+    const answers: {resolve: () => void, reject: () => void}[] = [];
+    const invokeApi = vi.fn(() => new Promise<boolean>((resolve, reject) => {
+      answers.push({resolve: () => resolve(true), reject: () => reject(new Error('refused'))});
+    }));
     let kept: PeerNotifySettings = {_: 'peerNotifySettings', other_sound: none, stories_other_sound: none};
     Object.assign(manager as any, {
       apiManager: {invokeApi},
       apiUpdatesManager: {processLocalUpdate: (update: Update.updateNotifySettings) => { kept = update.notify_settings; }},
       getNotifySettings: async() => kept
     });
-    const ofSelf = {_: 'inputNotifyPeer', peer: {_: 'inputPeerSelf'}} as const;
+    const sent = (call: number) => (invokeApi.mock.calls[call] as any)[1].settings as InputPeerNotifySettings;
+    return {manager, answers, invokeApi, sent};
+  }
 
-    await manager.editNotifySettings(ofSelf, {sound: byDefault, stories_sound: byDefault});
-    await manager.editNotifySettings(ofSelf, {mute_until: 5});
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect((invokeApi.mock.calls[1] as any)[1].settings).toMatchObject({sound: byDefault, stories_sound: byDefault, mute_until: 5});
+  it('sends the sounds written last when the next save is asked for before the server answers', async() => {
+    const {manager, answers, invokeApi, sent} = withHeldAnswers();
+
+    const first = manager.editNotifySettings(ofSelf, {sound: byDefault, stories_sound: byDefault});
+    const second = manager.editNotifySettings(ofSelf, {mute_until: 5});
+    await tick();
+    answers[0].resolve();
+    await vi.waitFor(() => expect(invokeApi).toHaveBeenCalledTimes(2));
+    answers[1].resolve();
+    await Promise.all([first, second]);
+
+    expect(sent(1)).toMatchObject({sound: byDefault, stories_sound: byDefault, mute_until: 5});
+  });
+
+  it('saves the next edit from what is kept when the one before it is refused', async() => {
+    const {manager, answers, invokeApi, sent} = withHeldAnswers();
+
+    const first = manager.editNotifySettings(ofSelf, {sound: byDefault});
+    const second = manager.editNotifySettings(ofSelf, {mute_until: 5});
+    const refused = expect(first).rejects.toThrow('refused');
+    await tick();
+    answers[0].reject();
+    await refused;
+    await vi.waitFor(() => expect(invokeApi).toHaveBeenCalledTimes(2));
+    answers[1].resolve();
+    await second;
+
+    expect(sent(1)).toMatchObject({sound: none, mute_until: 5});
+  });
+
+  it('does not hold the edit of one peer for another\'s', async() => {
+    const {manager, answers, invokeApi} = withHeldAnswers();
+
+    const first = manager.editNotifySettings(ofSelf, {mute_until: 1});
+    const second = manager.editNotifySettings({_: 'inputNotifyPeer', peer: {_: 'inputPeerChat', chat_id: 7}}, {mute_until: 2});
+    await vi.waitFor(() => expect(invokeApi).toHaveBeenCalledTimes(2));
+    answers.forEach((answer) => answer.resolve());
+    await Promise.all([first, second]);
   });
 
   it('keeps the read sounds of a copy that is only kept locally', () => {

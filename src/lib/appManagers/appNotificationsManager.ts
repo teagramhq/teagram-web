@@ -23,6 +23,7 @@ import type {
   NotificationBuildTaskPayload
 } from '@lib/apiManagerProxy';
 import type {MyTopPeer} from '@appManagers/appUsersManager';
+import createSerializedQueue, {type SerializedQueue} from '@helpers/createSerializedQueue';
 
 /** what a notification's builder provides — the routing fields are filled in by the router */
 type NotificationBuildPayload =
@@ -40,6 +41,7 @@ type MyInputNotifyPeer =
 type ReadSounds = Pick<PeerNotifySettings.peerNotifySettings, 'other_sound' | 'stories_other_sound'>;
 
 export class AppNotificationsManager extends AppManager {
+  private notifyEditQueues: Map<string, SerializedQueue>;
   private peerSettings = {
     notifyPeer: {} as {[peerId: string]: ImSadAboutIt},
     notifyCommunity: {} as {[communityId: string]: ImSadAboutIt},
@@ -152,7 +154,7 @@ export class AppNotificationsManager extends AppManager {
       peer: notifyPeer,
       notify_settings: {
         ...settings,
-        // * kept as it would be read back: a save before the server's echo takes the sound from there
+        // * kept as it would be read back: the next edit takes the sound from here
         other_sound: settings.sound ?? other_sound,
         stories_other_sound: settings.stories_sound ?? stories_other_sound,
         _: 'peerNotifySettings'
@@ -183,10 +185,23 @@ export class AppNotificationsManager extends AppManager {
   /**
    * Changes some of a peer's, a topic's or a Community's own settings. `account.updateNotifySettings`
    * replaces every field, so the rest travel along — its own, never the global ones it inherits.
-   * An `undefined` value drops the field
+   * An `undefined` value drops the field. The edits of one peer go one at a time: each starts from what the
+   * one before it saved, so two that overlap do not write each other's fields back
    */
-  public async editNotifySettings(
+  public editNotifySettings(
     peer: InputNotifyPeer.inputNotifyPeer | InputNotifyPeer.inputNotifyForumTopic | InputNotifyPeer.inputNotifyCommunity,
+    edit: Partial<Omit<InputPeerNotifySettings, '_'>>,
+    local?: boolean
+  ) {
+    const key = JSON.stringify(peer);
+    const queues = this.notifyEditQueues ??= new Map();
+    let queue = queues.get(key);
+    if(!queue) queues.set(key, queue = createSerializedQueue());
+    return queue.enqueue(() => this.applyNotifyEdit(peer, edit, local));
+  }
+
+  private async applyNotifyEdit(
+    peer: InputNotifyPeer,
     edit: Partial<Omit<InputPeerNotifySettings, '_'>>,
     local?: boolean
   ) {
