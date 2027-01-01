@@ -1,5 +1,6 @@
 import {JSX, Show} from 'solid-js';
 
+import {isOwnServerHost} from '@config/serverHost';
 import classNames from '@helpers/string/classNames';
 
 import styles from '@/pages/authFlow.module.scss';
@@ -52,10 +53,12 @@ export type AuthCardProps = {
 export default function AuthCard(props: AuthCardProps): JSX.Element {
   const useInputWrapper = () => props.inputWrapper !== false;
   const activeHost = () => (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ as string | undefined;
+  // Teagram's server shows neither of its names on web.teagram.io
+  const hidden = (host: string) => host === 'web.teagram.io' || location.hostname === 'web.teagram.io' && isOwnServerHost(host);
 
   return (
     <div class={classNames(styles.card, props.class)}>
-      <Show when={!props.hideActiveServer && activeHost() && activeHost() !== 'web.teagram.io'}>
+      <Show when={!props.hideActiveServer && activeHost() && !hidden(activeHost())}>
         <div class={styles.activeServer}>Server: {activeHost()}</div>
       </Show>
       {props.header}

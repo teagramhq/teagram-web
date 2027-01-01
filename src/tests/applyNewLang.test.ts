@@ -21,6 +21,9 @@ function createImport() {
     'other_value': 'Stars sent!'
   }
 };`,
+    'langBoot.ts': `const langBoot = {
+  'Cancel': 'Cancel'
+};`,
     'langSign.ts': `const lang = {
   'Greeting': 'Hello',
   'Formula': 'x',

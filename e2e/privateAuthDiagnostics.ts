@@ -85,27 +85,13 @@ async function readPrivateAuthSnapshot(
 
       let serverSelection: {
         available: boolean,
-        phase?: string,
-        changing?: boolean,
-        locked?: boolean,
-        retryable?: boolean,
-        errorKey?: string
+        locked?: boolean
       } = {available: false};
       try {
         const moduleUrl = new URL('/src/config/serverSelection.ts', location.origin).href;
         const module = await import(moduleUrl);
-        const state = module.getServerSelectionAction()?.getState();
-        if(state) {
-          serverSelection = {
-            available: true,
-            phase: state.phase,
-            changing: !!state.changing,
-            locked: !!state.locked,
-            retryable: !!state.retryable,
-            ...(typeof state.errorKey === 'string' && /^Teagram\.Server\.[A-Za-z]+$/.test(state.errorKey) ?
-              {errorKey: state.errorKey} : {})
-          };
-        }
+        const action = module.getServerSelectionAction();
+        if(action) serverSelection = {available: true, locked: !!action.locked};
       } catch{
         serverSelection = {available: false};
       }

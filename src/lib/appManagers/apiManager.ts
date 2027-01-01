@@ -109,6 +109,7 @@ export class ApiManager extends ApiManagerMethods {
   private loggingOut: boolean;
 
   private authLogRedactor?: AuthLogRedactor;
+  private failedKeyExchange?: ApiError;
 
   private performanceRpcTrace?: PerformanceRpcTrace;
 
@@ -135,7 +136,7 @@ export class ApiManager extends ApiManagerMethods {
     // * https://core.telegram.org/api/url-authorization
     const REFRESH_CONFIG_INTERVAL = (10000 - 30) * 1000;
     setInterval(() => {
-      this.getConfig(true);
+      if(this.config) this.getConfig(true);
     }, REFRESH_CONFIG_INTERVAL);
   }
 
@@ -303,7 +304,15 @@ export class ApiManager extends ApiManagerMethods {
         };
       }
 
-      const permanent = await this.authorizer.auth(dcId, true);
+      const permanent = await this.authorizer.auth(dcId, true).catch((error: ApiError) => {
+        // Signed out, a failed exchange has had its three tries: the server counts each one it
+        // admits, so only something the visitor presses starts another.
+        if(!this.rootScope.myId && isPrivateMtprotoTarget()) {
+          this.log.error('key exchange failed, only a press starts another', dcId, error);
+          this.failedKeyExchange = error;
+        }
+        throw error;
+      });
       await this.writeAuthKeyData(
         accountNumber,
         dcId,
@@ -800,6 +809,7 @@ export class ApiManager extends ApiManagerMethods {
         };
       } else {
         try { // if no saved state
+          if(this.failedKeyExchange) throw this.failedKeyExchange;
           permanent = await this.getOrCreatePermanentAuthKey(this.getAccountNumber(), dcId);
 
           authKeyHex = bytesToHex(permanent.authKey.key);
@@ -1014,6 +1024,12 @@ export class ApiManager extends ApiManagerMethods {
     return import.meta.env.VITE_PERF_TRACE === '1' && !traceHistory ?
       this.performanceRpcTrace?.trackWait(method, request) ?? request :
       request;
+  }
+
+  // For what the visitor presses. The page sends requests by itself too, sign-in ones among them
+  // (a returning or automatic guest), and none of those may start a failed key exchange again
+  public allowKeyExchange() {
+    this.failedKeyExchange = undefined;
   }
 
   public invokeApi<T extends keyof MethodDeclMap>(method: T, params: MethodDeclMap[T]['req'] = {}, options: InvokeApiOptions = {}): CancellablePromise<MethodDeclMap[T]['res']> {

@@ -81,7 +81,7 @@ import {createHistoryStorageSearchSlicedArray} from '@appManagers/utils/messages
 import tabId from '@config/tabId';
 import Modes, {getURLWithoutFlags} from '@config/modes';
 import {getMtprotoTarget, isPrivateMtprotoTarget} from '@config/mtprotoTarget';
-import {getActiveServerId, getActiveServerQuery, shouldUnregisterServiceWorkersForMode} from '@config/serverContext';
+import {getActiveServerId, getActiveServerQuery, isServiceWorkerForServer, shouldUnregisterServiceWorkersForMode} from '@config/serverContext';
 import {waitForMtprotoWorkerReady} from '@helpers/mtprotoWorkerReady';
 import type {PerformancePhase} from '@appManagers/performanceTrace';
 import {toast} from '@components/toast';
@@ -912,7 +912,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
     }
 
     const serverId = getActiveServerId();
-    if(!this.isServiceWorkerForServer(serviceWorker, serverId)) {
+    if(!isServiceWorkerForServer(serviceWorker, serverId)) {
       this.log.warn('refusing service worker whose script targets another server', serviceWorker.scriptURL, serverId);
       return this.rejectServiceWorkerAttachment();
     }
@@ -975,14 +975,6 @@ class ApiManagerProxy extends MTProtoMessagePort {
     return !!worker && worker === this.lastServiceWorker && this.serviceWorkerServerIds.get(worker) === getActiveServerId();
   }
 
-  private isServiceWorkerForServer(serviceWorker: ServiceWorker, serverId: string) {
-    try {
-      return new URL(serviceWorker.scriptURL).searchParams.get('__tg_server') === serverId;
-    } catch{
-      return false;
-    }
-  }
-
   private waitForServiceWorkerController(serverId: string) {
     return new Promise<ServiceWorker | undefined>((resolve) => {
       const serviceWorker = navigator.serviceWorker;
@@ -996,7 +988,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
       };
       const onControllerChange = () => {
         const controller = serviceWorker.controller;
-        if(controller && this.isServiceWorkerForServer(controller, serverId)) finish(controller);
+        if(controller && isServiceWorkerForServer(controller, serverId)) finish(controller);
       };
       const timer = window.setTimeout(() => finish(), 5000);
       serviceWorker.addEventListener('controllerchange', onControllerChange);
@@ -1084,7 +1076,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
       const swfix = +url.searchParams.get(FIX_KEY) || 0;
       const serverId = getActiveServerId();
       let activeController = navigator.serviceWorker.controller;
-      if(registration.active && (!activeController || !this.isServiceWorkerForServer(activeController, serverId))) {
+      if(registration.active && (!activeController || !isServiceWorkerForServer(activeController, serverId))) {
         activeController = await this.waitForServiceWorkerController(serverId);
       }
 
@@ -1188,7 +1180,7 @@ class ApiManagerProxy extends MTProtoMessagePort {
 
         const serverId = getActiveServerId();
         const accepted = !!serviceWorker && data.serverId === serverId &&
-          this.isServiceWorkerForServer(serviceWorker, serverId);
+          isServiceWorkerForServer(serviceWorker, serverId);
         if(accepted) this.serviceWorkerServerIds.set(serviceWorker, serverId);
         port.postMessage({serverId, accepted});
         port.close();

@@ -12,7 +12,7 @@ FROM mirror.gcr.io/library/node:24.18.0-alpine@sha256:a0b9bf06e4e6193cf7a0f58816
 
 WORKDIR /workspace
 
-COPY ci/private-mtproto-target.json ci/private-mtproto-server-public.pem ci/
+COPY ci/private-mtproto-target.json ci/private-mtproto-server-public*.pem ci/
 COPY CHANGELOG*.md ./
 COPY scripts/mtproto-target.mjs scripts/private-artifact-csp.mjs scripts/private-artifact.mjs scripts/private-artifact-release.mjs scripts/verify-deployment-artifact.mjs scripts/
 COPY src/lib/lottie/lottieLoader.ts src/lib/lottie/lottieLoader.ts

@@ -10,6 +10,7 @@ import {expect, test} from '@playwright/test';
 import {WebSocketServer} from 'ws';
 import {clickWithPrivateAuthDiagnostics} from './privateAuthDiagnostics';
 import {setupRegistrationMocks} from './registrationMocks';
+import {captureWorkerTarget, readWorkerTarget} from './workerTarget';
 
 async function startUnconfiguredWebOrigin(appPort: number, discovery: object) {
   const temporaryDirectory = mkdtempSync(join(tmpdir(), 'teagram-unconfigured-invite-'));
@@ -157,6 +158,10 @@ async function switchTheme(page: import('@playwright/test').Page, theme: 'day' |
   await expect(page.locator('html')).toHaveClass(theme === 'night' ? /night/ : /^(?!.*night)/);
 }
 
+const LOCKED_UNSUPPORTED = 'This server could not complete the connection. Check the address or contact your server administrator.';
+// the key this release carries for Teagram's own server; nothing here completes a handshake
+const OWN_KEY_FILE = 'ci/private-mtproto-server-public.pem';
+
 async function openInviteSettings(page: import('@playwright/test').Page) {
   // * the sign-in screen keeps taking clicks over the app until it is gone, and it stays up while the app's modules load
   await expect(page.locator('#auth-pages')).toHaveCount(0, {timeout: 30_000});
@@ -209,7 +214,7 @@ async function expectRejectedFragmentAtStartup(
 
   if(configuredDefault) {
     await page.goto('/?startupTest=baseline', {waitUntil: 'commit'});
-    await expect(page.locator('.server-picker h1')).toHaveText('Could not start Teagram Web', {timeout: 100_000});
+    await expect(page.locator('#auth-pages').getByRole('alert')).toHaveText(LOCKED_UNSUPPORTED, {timeout: 100_000});
     const baselineDiscovery = [...discoveryRequests];
     expect(baselineDiscovery).toEqual(['https://server.teagram.io/.well-known/teagramd/client']);
     expect(hashesAtDiscovery).toEqual(['']);
@@ -219,7 +224,7 @@ async function expectRejectedFragmentAtStartup(
     hashesAtDiscovery.length = 0;
     await page.goto('about:blank');
     await page.goto(`/?startupTest=rejected${fragment}`, {waitUntil: 'commit'});
-    await expect(page.locator('.server-picker h1')).toHaveText('Could not start Teagram Web', {timeout: 100_000});
+    await expect(page.locator('#auth-pages').getByRole('alert')).toHaveText(LOCKED_UNSUPPORTED, {timeout: 100_000});
     expect(discoveryRequests).toEqual(baselineDiscovery);
     expect(hashesAtDiscovery).toEqual(['']);
     expect(unexpectedRequests.sort()).toEqual(baselineUnexpectedRequests);
@@ -313,7 +318,7 @@ test('a rejected type-5 fragment clears before configured startup', async({page}
   await page.goto(`/${invite}`, {waitUntil: 'domcontentloaded'});
 
   await expect.poll(() => page.evaluate(() => location.hash)).toBe('');
-  await expect(page.locator('.server-picker h1')).toHaveText('Could not start Teagram Web');
+  await expect(page.locator('#auth-pages').getByRole('alert')).toHaveText(LOCKED_UNSUPPORTED, {timeout: 60_000});
   expect(discoveryRequests).toEqual(['https://server.teagram.io/.well-known/teagramd/client']);
   expect(hashAtDiscovery).toBe('');
   expect(discoveryRequests.join('')).not.toContain(invite.slice(2));
@@ -535,7 +540,7 @@ test('wrong-version fragments do not request decoder chunks in a cold browser do
   }
 });
 
-test('invalid v1 fragments stop cold startup before saved-server discovery or transport', async({browser}, testInfo) => {
+test('invalid v1 fragments are dropped before the saved server is contacted', async({browser}, testInfo) => {
   const appOrigin = new URL(testInfo.project.use.baseURL as string).origin;
   const appPort = new URL(appOrigin).port;
   const serverOriginURL = new URL(appOrigin);
@@ -555,7 +560,8 @@ test('invalid v1 fragments stop cold startup before saved-server discovery or tr
     page.on('request', (request) => {
       const requestURL = new URL(request.url());
       if(requestURL.pathname === '/.well-known/teagramd/client') discoveryRequests.push(request.url());
-      if(['fetch', 'xhr'].includes(request.resourceType()) && requestURL.pathname !== '/teagram-config.json') {
+      if(['fetch', 'xhr'].includes(request.resourceType()) && requestURL.pathname !== '/teagram-config.json' &&
+        requestURL.pathname !== '/.well-known/teagramd/client') {
         rpcRequests.push(request.url());
       }
       if(requestURL.hostname === savedServerHost && requestURL.pathname !== '/.well-known/teagramd/client') {
@@ -593,9 +599,11 @@ test('invalid v1 fragments stop cold startup before saved-server discovery or tr
 
     try {
       await page.goto(`${serverOrigin}/?noWorker=1&noServiceWorker=1${fragment}`, {waitUntil: 'domcontentloaded'});
-      await expect(page.getByRole('heading', {name: 'Choose your server'})).toBeVisible({timeout: 10_000});
-      await expect(page.getByRole('alert')).toHaveCount(0);
-      expect(discoveryRequests).toEqual([]);
+      const card = page.locator('#auth-pages');
+      await expect(card.getByRole('textbox', {name: 'Server address'})).toHaveValue(savedServerHost, {timeout: 60_000});
+      await expect(card.getByRole('status').filter({hasText: 'This link couldn\'t be opened in this browser.'})).toBeVisible();
+      expect(await page.evaluate(() => location.href)).not.toContain('#');
+      expect(discoveryRequests.every((url) => new URL(url).hostname === savedServerHost && !url.includes('tgWebAuthToken'))).toBe(true);
       expect(websocketRequests).toEqual([]);
       expect(rpcRequests).toEqual([]);
     } finally {
@@ -667,16 +675,15 @@ test('popup sandbox renders the blocked account-tab retry prompt', async({page},
 
 for(const {priorServerChoice, noWorker, failBootProbe, registrationMode} of [
   {priorServerChoice: 'none', noWorker: true, failBootProbe: false},
-  {priorServerChoice: 'custom', noWorker: true, failBootProbe: false},
-  {priorServerChoice: 'custom', noWorker: false, failBootProbe: false},
+  {priorServerChoice: 'none', noWorker: false, failBootProbe: false},
   {priorServerChoice: 'default', noWorker: false, failBootProbe: true, registrationMode: 'open'}
 ] as const) {
-  test(`an unconfigured web.teagram.io keeps a v1 invite through ${priorServerChoice} server selection${noWorker ? '' : ' with the production worker'}${failBootProbe ? ' after a failed boot probe' : ''}${registrationMode ? ' in open registration' : ''}`, async({page}, testInfo) => {
+  test(`an unconfigured web.teagram.io keeps a v1 invite with ${priorServerChoice} saved server${noWorker ? '' : ' with the production worker'}${failBootProbe ? ' after a failed boot probe' : ''}${registrationMode ? ' in open registration' : ''}`, async({page}, testInfo) => {
     test.setTimeout(240_000);
     const inviteSecret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
     const fragment = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
     const appPort = Number(new URL(testInfo.project.use.baseURL as string).port);
-    const spkiDer = createPublicKey(readFileSync(resolve('scripts/fixtures/private-mtproto-public.pem')))
+    const spkiDer = createPublicKey(readFileSync(resolve(OWN_KEY_FILE)))
     .export({type: 'spki', format: 'der'});
     const rsaSpki = spkiDer.toString('base64');
     const spkiFingerprint = createHash('sha256').update(spkiDer).digest('hex');
@@ -716,34 +723,19 @@ for(const {priorServerChoice, noWorker, failBootProbe, registrationMode} of [
         headers: {'access-control-allow-origin': '*'},
         json: discovery
       }));
-      if(!noWorker) {
-        await page.addInitScript(() => {
-          const createObjectURL = URL.createObjectURL.bind(URL);
-          URL.createObjectURL = (object) => {
-            if(object instanceof Blob && object.type === 'application/javascript') {
-              void object.text().then((source) => {
-                if(source.includes('__TEAGRAM_ACTIVE_MTPROTO_TARGET__')) {
-                  sessionStorage.setItem('__main4811_mtproto_worker_source', source);
-                }
-              });
-            }
-            return createObjectURL(object);
-          };
-        });
-      }
+      if(!noWorker) await captureWorkerTarget(page);
       await page.addInitScript(({savedServerChoice, pin}) => {
         const key = '__main4811_document_count';
         sessionStorage.setItem(key, String(Number(sessionStorage.getItem(key) || '0') + 1));
         if(savedServerChoice) {
           localStorage.setItem('teagram.server-choice.v1', savedServerChoice);
-          localStorage.setItem('teagram.active-server-id.v1', savedServerChoice === 'web.teagram.io' ? 'default' : `custom-${'a'.repeat(64)}`);
+          localStorage.setItem('teagram.active-server-id.v1', 'default');
         }
         if(pin) {
           localStorage.setItem('teagram.server-pins.v1', JSON.stringify({'web.teagram.io': pin}));
         }
       }, {
-        savedServerChoice: priorServerChoice === 'custom' ? 'custom.example.test' :
-          priorServerChoice === 'default' ? 'web.teagram.io' : '',
+        savedServerChoice: priorServerChoice === 'default' ? 'web.teagram.io' : '',
         pin: failBootProbe ? {
           host: 'web.teagram.io',
           endpoint: 'wss://server.teagram.io/apiws',
@@ -753,31 +745,9 @@ for(const {priorServerChoice, noWorker, failBootProbe, registrationMode} of [
       });
       await page.goto(`https://web.teagram.io/?${noWorker ? 'noWorker=1&' : ''}noServiceWorker=1${fragment}`, {waitUntil: 'domcontentloaded'});
 
-      const serverPicker = page.getByRole('heading', {name: 'Choose your server'});
       const inviteField = page.locator('#auth-pages input[aria-label="Invite link or code"]');
       if(failBootProbe) {
-        await expect.poll(async() => {
-          if(await serverPicker.isVisible()) return 'server-picker';
-          return await page.evaluate(() => sessionStorage.getItem('__main4811_mtproto_worker_source') ? 'worker' : 'pending');
-        }, {timeout: 30_000}).not.toBe('pending');
-        if(await serverPicker.isVisible()) {
-          await page.getByRole('textbox', {name: 'Server host'}).fill('web.teagram.io');
-          await page.getByRole('button', {name: 'Continue'}).click();
-        }
-      } else {
-        await expect(serverPicker).toBeVisible({timeout: 30_000});
-      }
-      expect(await page.evaluate(() => localStorage.getItem('teagram.server-choice.v1')))
-      .toBe(priorServerChoice === 'custom' ? 'custom.example.test' :
-        priorServerChoice === 'default' ? 'web.teagram.io' : null);
-      if(!failBootProbe) {
-        await page.getByRole('textbox', {name: 'Server host'}).fill('web.teagram.io');
-        await page.getByRole('button', {name: 'Continue'}).click();
-      }
-      if(!failBootProbe) {
-        const confirmation = page.getByRole('heading', {name: 'Confirm this server'});
-        await expect(confirmation).toBeVisible();
-        await page.getByRole('button', {name: 'Confirm and use this server'}).click();
+        await page.locator('#auth-pages').getByRole('button', {name: 'Try again'}).click({timeout: 60_000});
       }
 
       await expect(inviteField).toHaveValue(inviteSecret, {timeout: 120_000});
@@ -804,13 +774,7 @@ for(const {priorServerChoice, noWorker, failBootProbe, registrationMode} of [
         await expect.poll(() => page.evaluate(() => (window as any).__main4811_probe_count), {timeout: 30_000}).toBe(2);
       }
       if(!noWorker) {
-        await expect.poll(() => page.evaluate(() => sessionStorage.getItem('__main4811_mtproto_worker_source')),
-          {timeout: 30_000}).toContain('__TEAGRAM_ACTIVE_MTPROTO_TARGET__');
-        const workerSource = await page.evaluate(() => sessionStorage.getItem('__main4811_mtproto_worker_source') || '');
-        const targetExpression = workerSource.match(/globalThis\.__TEAGRAM_ACTIVE_MTPROTO_TARGET__=JSON\.parse\(("(?:\\.|[^"])*")\)/);
-        expect(targetExpression).not.toBeNull();
-        const workerTarget = JSON.parse(JSON.parse(targetExpression![1]) as string);
-        expect(workerTarget).toMatchObject({mode: 'private', endpoint: 'wss://server.teagram.io/apiws'});
+        expect(await readWorkerTarget(page)).toMatchObject({mode: 'private', endpoint: 'wss://server.teagram.io/apiws'});
       }
     } finally {
       await originFixture.close();
@@ -818,12 +782,12 @@ for(const {priorServerChoice, noWorker, failBootProbe, registrationMode} of [
   });
 }
 
-test('a v1 invite arriving while deployment config loads is captured before server selection', async({page}, testInfo) => {
+test('a v1 invite arriving while deployment config loads is captured before the connection', async({page}, testInfo) => {
   test.setTimeout(240_000);
   const inviteSecret = '000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f';
   const fragment = '#~RQABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f';
   const appPort = Number(new URL(testInfo.project.use.baseURL as string).port);
-  const spkiDer = createPublicKey(readFileSync(resolve('scripts/fixtures/private-mtproto-public.pem')))
+  const spkiDer = createPublicKey(readFileSync(resolve(OWN_KEY_FILE)))
   .export({type: 'spki', format: 'der'});
   const discovery = {
     version: 1,
@@ -859,12 +823,6 @@ test('a v1 invite arriving while deployment config loads is captured before serv
     await expect.poll(() => page.evaluate(() => location.hash), {timeout: 5_000}).toBe('');
     releaseConfig();
 
-    await expect(page.getByRole('heading', {name: 'Choose your server'})).toBeVisible({timeout: 30_000});
-    await page.getByRole('textbox', {name: 'Server host'}).fill('web.teagram.io');
-    await page.getByRole('button', {name: 'Continue'}).click();
-    await expect(page.getByRole('heading', {name: 'Confirm this server'})).toBeVisible();
-    await page.getByRole('button', {name: 'Confirm and use this server'}).click();
-
     await expect(page.locator('#auth-pages input[aria-label="Invite link or code"]')).toHaveValue(inviteSecret, {timeout: 120_000});
     await expect(page.locator('#registration-invite-secret-status')).toHaveText('Filled in from your invite link.');
     await expect(page).toHaveURL(/noServiceWorker=1$/);
@@ -877,10 +835,10 @@ test('a v1 invite arriving while deployment config loads is captured before serv
 for(const [kind, fragment] of [
   ['malformed type-5 prefix', '#~RQ']
 ] as const) {
-  test(`an unconfigured web.teagram.io keeps a rejected ${kind} link on the normal server selection start`, async({page}, testInfo) => {
+  test(`an unconfigured web.teagram.io starts normally with a rejected ${kind} link`, async({page}, testInfo) => {
     test.setTimeout(240_000);
     const appPort = Number(new URL(testInfo.project.use.baseURL as string).port);
-    const rsaSpki = createPublicKey(readFileSync(resolve('scripts/fixtures/private-mtproto-public.pem')))
+    const rsaSpki = createPublicKey(readFileSync(resolve(OWN_KEY_FILE)))
     .export({type: 'spki', format: 'der'}).toString('base64');
     const discovery = {
       version: 1,
@@ -906,8 +864,8 @@ for(const [kind, fragment] of [
       await page.goto(`https://web.teagram.io/?noWorker=1&noServiceWorker=1${fragment}`, {waitUntil: 'domcontentloaded'});
 
       await expect(page.locator('#auth-pages')).toBeVisible({timeout: 30_000});
-      await expect(page.getByRole('textbox', {name: 'Server address'})).toBeVisible();
-      await expect(page.getByRole('button', {name: 'Create account'})).toBeVisible();
+      await expect(page.getByRole('button', {name: 'Create account'})).toBeVisible({timeout: 90_000});
+      await expect(page.getByRole('textbox', {name: 'Server address'})).toHaveCount(0);
       await expect(page.getByRole('heading', {name: 'Choose your server'})).toHaveCount(0);
       expect(await page.evaluate(() => location.hash)).toBe('');
       expect(await page.evaluate(() => sessionStorage.getItem('__main4811_document_count'))).toBe('1');

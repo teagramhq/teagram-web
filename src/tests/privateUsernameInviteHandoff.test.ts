@@ -2,7 +2,8 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 
 import {
   capturePrivateUsernameInviteAccountHandoff,
-  preparePrivateUsernameInviteAccountHandoff
+  preparePrivateUsernameInviteAccountHandoff,
+  rejectPrivateUsernameInviteAccountHandoff
 } from '@helpers/privateUsernameInviteHandoff';
 import {decodeFragmentLink, decodeV1InviteSecret, toHex} from '@/lib/fragmentLink';
 import {encodeFragmentLink} from '@/tests/helpers/fragmentLink';
@@ -240,7 +241,9 @@ describe('v1 invite account handoff', () => {
     await expect(transfer).resolves.toBe(false);
     expect(onIdentityMismatch).toHaveBeenCalledOnce();
     expect(child.postMessage).not.toHaveBeenCalled();
-    expect(handoff!.cancel).toBeDefined();
+    // the tab shows what changed: a sender that gives up does not close it
+    handoff!.cancel();
+    expect(child.close).not.toHaveBeenCalled();
   });
 
   it('reports an unavailable target identity to the source', async() => {
@@ -261,6 +264,8 @@ describe('v1 invite account handoff', () => {
 
     await expect(transfer).resolves.toBe(false);
     expect(onTargetUnavailable).toHaveBeenCalledOnce();
+    handoff!.cancel();
+    expect(child.close).toHaveBeenCalledOnce();
   });
 
   it('reports a wrong-server invite separately from an identity change', async() => {
@@ -313,12 +318,28 @@ describe('v1 invite account handoff', () => {
     const transferId = '123e4567-e89b-12d3-a456-426614174000';
     const child = new EventTarget() as Window & {name: string, opener: WindowProxy};
     child.name = `teagram-v1-invite:${transferId}`;
-    child.opener = {postMessage: vi.fn(() => { throw new Error('message blocked'); })} as unknown as WindowProxy;
+    const blocked = new Error('message blocked');
+    child.opener = {postMessage: vi.fn(() => { throw blocked; })} as unknown as WindowProxy;
     Object.defineProperty(child, 'location', {value: {origin: ORIGIN}});
     child.setTimeout = window.setTimeout.bind(window);
     child.clearTimeout = window.clearTimeout.bind(window);
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     await expect(capturePrivateUsernameInviteAccountHandoff(vi.fn(), child)).resolves.toBe(false);
+    expect(consoleError).toHaveBeenCalledWith('Could not ask for the invite', blocked);
+    expect(child.name).toBe('');
+  });
+
+  it('records why the sender could not be answered', () => {
+    const blocked = new Error('message blocked');
+    const child = new EventTarget() as Window & {name: string, opener: WindowProxy};
+    child.name = 'teagram-v1-invite:123e4567-e89b-12d3-a456-426614174000';
+    child.opener = {postMessage: vi.fn(() => { throw blocked; })} as unknown as WindowProxy;
+    Object.defineProperty(child, 'location', {value: {origin: ORIGIN}});
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    expect(rejectPrivateUsernameInviteAccountHandoff(child)).toBe(false);
+    expect(consoleError).toHaveBeenCalledWith('Could not answer the invite handoff', blocked);
     expect(child.name).toBe('');
   });
 

@@ -4,14 +4,17 @@ import {
   DEFAULT_SERVER_HOST,
   PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_KEY
 } from '@config/serverHost';
+import {
+  answerPrivateUsernameInviteHandoff,
+  HANDOFF_TRANSFER_ID_PATTERN,
+  PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX as TRANSFER_NAME_PREFIX
+} from '@helpers/capturePrivateUsernameInvite';
 
 const INVITE_SECRET_PATTERN = /^[\da-f]{64}$/i;
-const TRANSFER_NAME_PREFIX = 'teagram-v1-invite:';
-const TRANSFER_ID_PATTERN = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const TRANSFER_TIMEOUT_MS = 15_000;
 
 type InviteHandoffMessage = {
-  type: 'invite-secret-ready' | 'invite-secret' | 'invite-secret-received' | 'invite-secret-rejected',
+  type: 'invite-secret-ready' | 'invite-secret' | 'invite-secret-received' | 'invite-secret-rejected' | 'invite-secret-superseded',
   transferId: string,
   reason?: 'server-identity-mismatch' | 'server-identity-unavailable' | 'invite-for-other-server',
   fragment?: string
@@ -86,7 +89,11 @@ export function preparePrivateUsernameInviteAccountHandoff(
     }
 
     if(event.data.type === 'invite-secret-received' && secretSent) finish(true);
+    // a newer link took its place in the target: it is done with here, and that tab stays open
+    if(event.data.type === 'invite-secret-superseded') finish(true);
     if(event.data.type === 'invite-secret-rejected') {
+      // that tab shows what changed, for the visitor to compare and close: it is let go, not closed
+      if(event.data.reason === 'server-identity-mismatch') targetWindow = null;
       try {
         if(event.data.reason === 'server-identity-mismatch') options.onIdentityMismatch?.();
         if(event.data.reason === 'invite-for-other-server') options.onInviteForOtherServer?.();
@@ -158,7 +165,7 @@ export function capturePrivateUsernameInviteAccountHandoff(
   const transferId = transferName.slice(TRANSFER_NAME_PREFIX.length);
   targetWindow.name = '';
   const opener = targetWindow.opener;
-  if(!TRANSFER_ID_PATTERN.test(transferId) || !opener) return Promise.resolve(false);
+  if(!HANDOFF_TRANSFER_ID_PATTERN.test(transferId) || !opener) return Promise.resolve(false);
 
   const targetOrigin = targetWindow.location.origin;
   let complete: (received: boolean) => void;
@@ -219,7 +226,8 @@ export function capturePrivateUsernameInviteAccountHandoff(
   targetWindow.addEventListener('message', onMessage);
   try {
     opener.postMessage({type: 'invite-secret-ready', transferId} satisfies InviteHandoffMessage, targetOrigin);
-  } catch{
+  } catch(error) {
+    console.error('Could not ask for the invite', error);
     finish(false);
   }
   return transferPromise;
@@ -233,20 +241,5 @@ export function rejectPrivateUsernameInviteAccountHandoff(
   targetWindow: Window = window,
   reason?: 'server-identity-mismatch' | 'server-identity-unavailable' | 'invite-for-other-server'
 ) {
-  const transferName = targetWindow.name;
-  if(!transferName.startsWith(TRANSFER_NAME_PREFIX)) return false;
-  const transferId = transferName.slice(TRANSFER_NAME_PREFIX.length);
-  const opener = targetWindow.opener;
-  targetWindow.name = '';
-  if(!TRANSFER_ID_PATTERN.test(transferId) || !opener) return false;
-  try {
-    opener.postMessage({
-      type: 'invite-secret-rejected',
-      ...(reason ? {reason} : {}),
-      transferId
-    } satisfies InviteHandoffMessage, targetWindow.location.origin);
-  } catch{
-    return false;
-  }
-  return true;
+  return answerPrivateUsernameInviteHandoff(targetWindow, {type: 'invite-secret-rejected', ...(reason ? {reason} : {})});
 }

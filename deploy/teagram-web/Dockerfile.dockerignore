@@ -4,7 +4,7 @@
 !dist-private/**
 !ci/
 !ci/private-mtproto-target.json
-!ci/private-mtproto-server-public.pem
+!ci/private-mtproto-server-public*.pem
 !scripts/
 !scripts/mtproto-target.mjs
 !scripts/private-artifact-csp.mjs

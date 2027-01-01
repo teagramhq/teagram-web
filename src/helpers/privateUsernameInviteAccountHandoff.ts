@@ -6,6 +6,7 @@ import {
 } from '@config/serverHost';
 import {
   capturePrivateUsernameInviteFragment,
+  getPrivateUsernameInviteCaptureCount,
   PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX,
   reserveInviteSlot
 } from '@helpers/capturePrivateUsernameInvite';
@@ -52,7 +53,8 @@ function parseAccountProfileContext(value: unknown): PrivateUsernameInviteAccoun
   return {host, id: value.id, ...(pin ? {pin} : {})};
 }
 
-export async function startPrivateUsernameInviteHandoff() {
+// `openedLink` tells of a link opened in this tab since it started, an invite or any other
+export async function startPrivateUsernameInviteHandoff(openedLink?: () => boolean) {
   if(!privateInviteHandoffPending) return false;
   try {
     const {capturePrivateUsernameInviteAccountHandoff} = await import('@helpers/privateUsernameInviteHandoff');
@@ -60,7 +62,9 @@ export async function startPrivateUsernameInviteHandoff() {
     // * an accepted invite keeps its slot reserved from here on: the handoff has cleared the window name it came in with
     return await capturePrivateUsernameInviteAccountHandoff((fragment) => {
       reserveInviteSlot();
-      capturePrivateUsernameInviteFragment(fragment);
+      // a link opened in this tab while the sender kept this invite is newer, and this one is left. The
+      // handover is still acknowledged: a rejected one has the sender close this tab
+      if(!getPrivateUsernameInviteCaptureCount() && !openedLink?.()) capturePrivateUsernameInviteFragment(fragment);
     }, window, activeHost);
   } catch(error) {
     console.error('could not start private username invite handoff', error);
@@ -85,13 +89,8 @@ export function hasDeferredPrivateUsernameInviteAccountHandoff() {
     new URLSearchParams(location.search).has('account');
 }
 
-export function hasPrivateUsernameInviteAccountHandoff() {
-  return privateInviteHandoffPending && new URLSearchParams(location.search).has('account');
-}
-
-export function takePrivateUsernameInviteAccountProfileContext(): PrivateUsernameInviteAccountProfileContext | undefined {
-  if(!hasPrivateUsernameInviteAccountHandoff()) return;
-
+// `transferId` as the account tab's name had it at its start, which a newer link may have cleared
+export function takePrivateUsernameInviteAccountProfileContext(transferId: string): PrivateUsernameInviteAccountProfileContext | undefined {
   let stored: string | null;
   try {
     stored = sessionStorage.getItem(PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_KEY);
@@ -105,7 +104,7 @@ export function takePrivateUsernameInviteAccountProfileContext(): PrivateUsernam
     const value: unknown = JSON.parse(stored);
     if(!isRecord(value) || typeof value.transferId !== 'string' ||
       !ACCOUNT_PROFILE_TRANSFER_ID_PATTERN.test(value.transferId) ||
-      value.transferId !== window.name.slice(PRIVATE_USERNAME_INVITE_HANDOFF_NAME_PREFIX.length)) return;
+      value.transferId !== transferId) return;
     return parseAccountProfileContext(value);
   } catch{
     return;

@@ -23,8 +23,8 @@ fail() {
 }
 
 wait_for_stack() {
-  local attempt health
-  for attempt in {1..20}; do
+  local health
+  for _ in {1..20}; do
     health=$(curl -q --noproxy '*' --silent --max-time 2 "$BASE_URL/healthz") || health=
     if [[ "$health" == ok ]]; then
       return 0
@@ -119,6 +119,8 @@ for command in curl docker flock git install jq sha256sum tar unzip; do
   command -v "$command" >/dev/null 2>&1 || fail "required command is missing: $command"
 done
 
+# only the backup directory itself has to be private
+# shellcheck disable=SC2174
 mkdir -m 700 -p "$BACKUP_ROOT"
 exec 9>"$LOCK_FILE"
 flock -x 9
@@ -144,6 +146,8 @@ if git merge-base --is-ancestor "$SHA" "$LIVE_SHA"; then
   exit 0
 fi
 git merge-base --is-ancestor "$LIVE_SHA" "$SHA" || fail "live source $LIVE_SHA is not an ancestor of $SHA; refusing"
+# `fail` exits, so this is not used as if/else
+# shellcheck disable=SC2015
 git diff --quiet && git diff --cached --quiet || fail 'tracked changes exist in the deployment checkout; refusing'
 
 TS=$(date -u +%Y%m%dT%H%M%SZ)
@@ -164,7 +168,7 @@ ARCHIVE_SHA256="sha256:$(sha256sum -- "$ARTIFACT" | awk '{print $1}')"
 # stage so the LXC does not need a Node runtime of its own.
 git archive --format=tar "$SHA" \
   ci/private-mtproto-target.json \
-  ci/private-mtproto-server-public.pem \
+  ':(glob)ci/private-mtproto-server-public*.pem' \
   ':(glob)CHANGELOG*.md' \
   scripts/mtproto-target.mjs \
   scripts/private-artifact-csp.mjs \

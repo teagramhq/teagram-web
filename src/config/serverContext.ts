@@ -27,6 +27,16 @@ export function getActiveServerId() {
   return 'default';
 }
 
+// a worker says which server it is for in its script URL
+export function isServiceWorkerForServer(serviceWorker: ServiceWorker, serverId: string) {
+  try {
+    return new URL(serviceWorker.scriptURL).searchParams.get('__tg_server') === serverId;
+  } catch(error) {
+    console.error('Could not read the service worker address', error);
+    return false;
+  }
+}
+
 export function getActiveServerQuery() {
   return `__tg_server=${encodeURIComponent(getActiveServerId())}`;
 }

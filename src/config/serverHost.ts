@@ -1,6 +1,12 @@
 // Kept free of imports so lazy chunks can validate hosts without pulling in server selection.
 export const DEFAULT_SERVER_HOST = 'web.teagram.io';
 
+// The two names of the server Teagram runs for web.teagram.io. Exact matches only: a port or a
+// longer name is another server.
+export function isOwnServerHost(host: string) {
+  return host === DEFAULT_SERVER_HOST || host === 'server.teagram.io';
+}
+
 export const CROSS_SERVER_PROFILE_CONTEXT_KEY = 'teagram.cross-server-profile-context.v1';
 export const CROSS_SERVER_PROFILE_QUERY_PARAM = '__tg_cross_server_profile';
 export const PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_KEY = 'teagram.private-invite-account-profile.v1';

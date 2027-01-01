@@ -4,6 +4,7 @@ import {resolve} from 'node:path';
 import {expect, request, test} from '@playwright/test';
 import type {APIRequestContext, Page, TestInfo} from '@playwright/test';
 import type {MyDialogFilter} from '@lib/storages/filters';
+import {waitForAppSignInCard} from './appSignInCard';
 import {captureState, seedPriorAccountUserId} from './registrationMocks';
 
 const SERVER_HOST = 'second-server.example.test';
@@ -255,8 +256,21 @@ async function openSelectedServer(page: Page, testInfo: TestInfo, accountNumber 
   appOrigin.hostname = 'web.teagram.io';
   appOrigin.protocol = 'https:';
   const account = accountNumber === 1 ? '' : `account=${accountNumber}&`;
+  // a second account uses the server the browser has saved: the card offers no other one
+  if(accountNumber !== 1) {
+    await page.addInitScript((host) => {
+      if(!localStorage.getItem('teagram.server-choice.v1')) localStorage.setItem('teagram.server-choice.v1', host);
+    }, SERVER_HOST);
+  }
   await page.goto(`${appOrigin.origin}/?${account}noWorker=1&noServiceWorker=1`, {waitUntil: 'domcontentloaded'});
+  if(accountNumber !== 1) {
+    await page.getByRole('dialog', {name: 'Confirm this server'}).getByRole('button', {name: 'Confirm', exact: true}).click({timeout: 30_000});
+    await waitForAppSignInCard(page, SERVER_HOST);
+    await expect(page.getByRole('button', {name: 'Use another server'})).toHaveCount(0);
+    return;
+  }
 
+  await page.getByRole('button', {name: 'Use another server'}).click({timeout: 30_000});
   const hostInput = page.getByRole('textbox', {name: 'Server address'});
   await expect(hostInput).toHaveValue('', {timeout: 30_000});
   await expect(page.locator('.input-field-placeholder')).toHaveText('your.server.host');
@@ -269,8 +283,8 @@ async function openSelectedServer(page: Page, testInfo: TestInfo, accountNumber 
   await expect(confirmation.getByText(/Whoever runs this server can read your messages/)).toBeVisible();
   await confirmation.getByRole('button', {name: 'Confirm', exact: true}).click();
 
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.locator('#auth-pages')).toBeAttached({timeout: 30_000});
+  // the choice reloads the page
+  await waitForAppSignInCard(page, SERVER_HOST);
   await expect(page.locator('#auth-pages').getByRole('textbox', {name: 'Username'})).toBeVisible({timeout: 30_000});
 }
 

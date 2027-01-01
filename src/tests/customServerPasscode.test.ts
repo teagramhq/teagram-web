@@ -81,12 +81,13 @@ const load = async() => {
   return {commonStateStorage, DeferredIsUsingPasscode, EncryptionKeyStore};
 };
 
-/** The storage of a page loads before the page knows its server, see `bootstrap.ts` */
+/** A page runs what `bootstrap.ts` imports, then learns its server, then loads the app */
 async function openPage(serverId = SERVER_ID) {
   vi.resetModules();
   setServer();
-  const page = await load();
+  await import('@/bootstrap');
   setServer(serverId);
+  const page = await load();
   const [{usePasscodeActions}, {default: sessionStorage}] = await Promise.all([import('@lib/passcode/actions'), import('@lib/sessionStorage')]);
   // * a page has its worker do this
   (sessionStorage as any).encryptedStorageProxy = (type: string, ...args: any[]) => invoke.worker('localStorageEncryptedProxy', {type, args});

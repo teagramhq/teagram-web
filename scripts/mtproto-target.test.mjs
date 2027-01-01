@@ -20,8 +20,12 @@ import {
   includePrivateArtifactBackground,
   includePrivateArtifactFonts,
   verifyPrivateArtifactCsp,
-  writePrivateArtifactManifest
+  writePrivateArtifactManifest,
+  ownServerKeysDefinition,
+  readOwnServerKeys
 } from './private-artifact.mjs';
+
+const OWN_SERVER_KEYS_LINE = `const ownServerKeys = '${ownServerKeysDefinition(readOwnServerKeys())}';`;
 import {createPrivateWorkerBlobURL} from '../src/helpers/createPrivateWorkerBlobURL';
 const {assertRunnableMtprotoTarget, resolveMtprotoTarget} = mtprotoTarget;
 
@@ -386,7 +390,7 @@ describe('MTProto build target', () => {
     const target = resolveMtprotoTarget(privateEnv({MTPROTO_PRIVATE_ENDPOINT: endpoint}));
     const outputDirectory = temporaryDirectory();
     writeFileSync(join(outputDirectory, 'client.js'),
-      `const endpoint = ${JSON.stringify(endpoint)};\nconst fingerprint = ${JSON.stringify(target.fingerprint)};\n`);
+      `const endpoint = ${JSON.stringify(endpoint)};\nconst fingerprint = ${JSON.stringify(target.fingerprint)};\n${OWN_SERVER_KEYS_LINE}\n`);
     includePrivateArtifactFonts(resolve('.'), outputDirectory);
     includePrivateArtifactBackground(resolve('.'), outputDirectory);
 
@@ -398,7 +402,8 @@ describe('MTProto build target', () => {
     const outputDirectory = temporaryDirectory();
     writeFileSync(join(outputDirectory, 'client.js'), [
       `const endpoint = ${JSON.stringify(target.endpoint)};`,
-      `const fingerprint = ${JSON.stringify(target.fingerprint)};`
+      `const fingerprint = ${JSON.stringify(target.fingerprint)};`,
+      OWN_SERVER_KEYS_LINE
     ].join('\n'));
     writeFileSync(join(outputDirectory, 'client.js.map'), JSON.stringify({
       version: 3,
@@ -422,7 +427,8 @@ describe('MTProto build target', () => {
     const outputDirectory = temporaryDirectory();
     writeFileSync(join(outputDirectory, 'client.js'), [
       `const endpoint = ${JSON.stringify(target.endpoint)};`,
-      `const fingerprint = ${JSON.stringify(target.fingerprint)};`
+      `const fingerprint = ${JSON.stringify(target.fingerprint)};`,
+      OWN_SERVER_KEYS_LINE
     ].join('\n'));
     writeFileSync(join(outputDirectory, 'index.html'), `<!-- ${directive} -->`);
     includePrivateArtifactFonts(resolve('.'), outputDirectory);
@@ -444,7 +450,8 @@ describe('MTProto build target', () => {
     const outputDirectory = temporaryDirectory();
     writeFileSync(join(outputDirectory, 'client.js'), [
       `const endpoint = ${JSON.stringify(target.endpoint)};`,
-      `const fingerprint = ${JSON.stringify(target.fingerprint)};`
+      `const fingerprint = ${JSON.stringify(target.fingerprint)};`,
+      OWN_SERVER_KEYS_LINE
     ].join('\n'));
     writeArtifactFile(outputDirectory, 'assets/app.css', payload);
     includePrivateArtifactFonts(resolve('.'), outputDirectory);
@@ -457,7 +464,8 @@ describe('MTProto build target', () => {
     const outputDirectory = temporaryDirectory();
     writeFileSync(join(outputDirectory, 'client.js'), [
       `const endpoint = ${JSON.stringify(target.endpoint)};`,
-      `const fingerprint = ${JSON.stringify(target.fingerprint)};`
+      `const fingerprint = ${JSON.stringify(target.fingerprint)};`,
+      OWN_SERVER_KEYS_LINE
     ].join('\n'));
     writeArtifactFile(outputDirectory, 'assets/app.css', `content: "${target.endpoint}?variant=canary";`);
     includePrivateArtifactFonts(resolve('.'), outputDirectory);
@@ -470,7 +478,8 @@ describe('MTProto build target', () => {
     const outputDirectory = temporaryDirectory();
     writeFileSync(join(outputDirectory, 'client.js'), [
       `const endpoint = ${JSON.stringify(target.endpoint)};`,
-      `const fingerprint = ${JSON.stringify(target.fingerprint)};`
+      `const fingerprint = ${JSON.stringify(target.fingerprint)};`,
+      OWN_SERVER_KEYS_LINE
     ].join('\n'));
     writeArtifactFile(outputDirectory, 'assets/app.css', 'content: "https://web.telegram.org/a/";');
     includePrivateArtifactFonts(resolve('.'), outputDirectory);
@@ -485,7 +494,8 @@ describe('MTProto build target', () => {
     writeFileSync(join(outputDirectory, 'client.js'), [
       `const endpoint = ${JSON.stringify(target.endpoint)};`,
       `const fallback = ${JSON.stringify('https://private.example.test/apiw1')};`,
-      `const fingerprint = ${JSON.stringify(target.fingerprint)};`
+      `const fingerprint = ${JSON.stringify(target.fingerprint)};`,
+      OWN_SERVER_KEYS_LINE
     ].join('\n'));
 
     expect(() => auditPrivateArtifact(outputDirectory, target)).toThrow(/HTTP MTProto transport/i);
@@ -500,7 +510,8 @@ describe('MTProto build target', () => {
     writeFileSync(join(outputDirectory, 'client.js'), [
       `const endpoint = ${JSON.stringify(target.endpoint)};`,
       route,
-      `const fingerprint = ${JSON.stringify(target.fingerprint)};`
+      `const fingerprint = ${JSON.stringify(target.fingerprint)};`,
+      OWN_SERVER_KEYS_LINE
     ].join('\n'));
 
     expect(() => auditPrivateArtifact(outputDirectory, target)).toThrow(/official Telegram MTProto route/i);
@@ -512,7 +523,8 @@ describe('MTProto build target', () => {
     writeFileSync(join(outputDirectory, 'index.worker.js'), [
       `const endpoint = ${JSON.stringify(target.endpoint)};`,
       "const route = 'wss://kws1.web.telegram.org/apiws';",
-      `const fingerprint = ${JSON.stringify(target.fingerprint)};`
+      `const fingerprint = ${JSON.stringify(target.fingerprint)};`,
+      OWN_SERVER_KEYS_LINE
     ].join('\n'));
     writeFileSync(join(outputDirectory, 'index.worker.js.map'), JSON.stringify({
       version: 3,
@@ -750,7 +762,8 @@ describe('MTProto build target', () => {
     const outputDirectory = temporaryDirectory();
     writeFileSync(join(outputDirectory, 'client.js'), [
       'const endpoint = ' + JSON.stringify(target.endpoint) + ';',
-      'const fingerprint = ' + JSON.stringify(target.fingerprint) + ';'
+      'const fingerprint = ' + JSON.stringify(target.fingerprint) + ';',
+      OWN_SERVER_KEYS_LINE
     ].join('\n'));
     writePrivateArtifactManifest(outputDirectory, target, process.cwd());
 

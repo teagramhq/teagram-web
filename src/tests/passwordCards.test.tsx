@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   check: vi.fn(),
   getAppConfig: vi.fn(),
   invokeApi: vi.fn(),
+  allowKeyExchange: vi.fn(),
   setUser: vi.fn(),
   requestRecovery: vi.fn(),
   deleteAccount: vi.fn(),
@@ -34,7 +35,7 @@ vi.mock('@/pages/authFlow', () => ({
         check: mocks.check,
         requestRecovery: mocks.requestRecovery
       },
-      apiManager: {getAppConfig: mocks.getAppConfig, invokeApi: mocks.invokeApi, setUser: mocks.setUser},
+      apiManager: {getAppConfig: mocks.getAppConfig, invokeApi: mocks.invokeApi, setUser: mocks.setUser, allowKeyExchange: mocks.allowKeyExchange},
       appAccountManager: {deleteAccount: mocks.deleteAccount},
       appStateManager: {pushToState: mocks.pushToState}
     },
@@ -115,6 +116,7 @@ vi.mock('@lib/richTextProcessor/wrapRichText', () => ({
   default: vi.fn()
 }));
 
+import {getRefusedServerLink, refuseServerLink} from '@helpers/refusedServerLink';
 import PrivatePasswordCard from '@/pages/cards/PrivatePasswordCard';
 import StandardPasswordCard from '@/pages/cards/PasswordCard';
 import {clearPrivateUsernameLogin, isPrivateUsernameLogin, markPrivateUsernameLogin} from '@/pages/privateUsernameLoginState';
@@ -132,6 +134,7 @@ describe('password cards', () => {
       Promise.reject({type: 'PASSWORD_HASH_INVALID'}));
     mocks.getAppConfig.mockReset().mockResolvedValue({});
     mocks.invokeApi.mockReset().mockRejectedValue({type: 'PASSWORD_HASH_INVALID'});
+    mocks.allowKeyExchange.mockReset();
     mocks.setUser.mockReset().mockResolvedValue(undefined);
     mocks.requestRecovery.mockReset().mockResolvedValue({email_pattern: 'a***@example.test'});
     mocks.deleteAccount.mockReset().mockResolvedValue(undefined);
@@ -183,6 +186,60 @@ describe('password cards', () => {
     expect(document.body.textContent).not.toContain('PASSWORD_HASH_INVALID');
     expect(mocks.getInputCheckPassword).toHaveBeenCalledWith('mock-password', {hint: ''});
     expect(mocks.pushToState).toHaveBeenCalledWith('authState', {_: 'authStatePassword'});
+  });
+
+  it('sends no password, and can be submitted again, when a key exchange cannot be allowed', async() => {
+    mocks.allowKeyExchange.mockRejectedValueOnce(new Error('worker gone'));
+    const input = await mount();
+    input.value = 'mock-password';
+    const next = document.querySelector('button') as HTMLButtonElement;
+
+    next.click();
+
+    await vi.waitFor(() => expect(next.textContent).toContain('Error.AnError'));
+    expect(next.disabled).toBe(false);
+    expect(input.disabled).toBe(false);
+    expect(mocks.invokeApi).not.toHaveBeenCalled();
+
+    next.click();
+    await vi.waitFor(() => expect(mocks.invokeApi).toHaveBeenCalledOnce());
+  });
+
+  it('tells a link refused on this card at once, and leaves no toast for later', async() => {
+    const host = 'chat.example';
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_HOST__', host);
+    await mount();
+
+    refuseServerLink('Teagram.Server.LinkRefused', host);
+
+    expect(document.querySelector('[role="status"]')?.textContent).toBe('Teagram.Server.LinkRefused');
+    expect(getRefusedServerLink(host)).toBeUndefined();
+  });
+
+  it.each([
+    ['an edit of the password', (input: HTMLInputElement) => input.dispatchEvent(new Event('input', {bubbles: true}))],
+    ['"Next"', () => (document.querySelector('button') as HTMLButtonElement).click()]
+  ])('takes the line about a refused link away on %s', async(_name, act) => {
+    const host = 'chat.example';
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_HOST__', host);
+    const input = await mount();
+    refuseServerLink('Teagram.Server.LinkRefused', host);
+    expect(document.querySelector('[role="status"]')).not.toBeNull();
+
+    act(input);
+
+    expect(document.querySelector('[role="status"]')).toBeNull();
+  });
+
+  it('lets a failed key exchange start again when the password is submitted', async() => {
+    const input = await mount();
+    input.value = 'mock-password';
+    expect(mocks.allowKeyExchange).not.toHaveBeenCalled();
+
+    (document.querySelector('button') as HTMLButtonElement).click();
+
+    await vi.waitFor(() => expect(mocks.invokeApi).toHaveBeenCalled());
+    expect(mocks.allowKeyExchange).toHaveBeenCalledOnce();
   });
 
   it('retains the existing password error for a different sign-in method', async() => {

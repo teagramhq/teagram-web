@@ -47,11 +47,13 @@ async function bootProfileWindow() {
     setActiveContext: setActiveServerContext,
     setConnectPolicy: vi.fn(),
     setServerSelectionAction: vi.fn(),
-    createServerSelectionAction: vi.fn(() => ({})) as any,
+    createAppAction: vi.fn(() => ({})) as any,
+    standBy: vi.fn(async() => undefined),
+    openedLinkSinceStartup: () => false,
     startPrivateUsernameInviteHandoff: vi.fn(async() => undefined),
     rejectPendingPrivateUsernameInviteHandoff: vi.fn(async() => undefined),
     importApp,
-    startSelectionApp: vi.fn(async() => undefined)
+    startLinkedSelection: vi.fn(async() => async() => {})
   } as any);
 
   return {booted, importApp, flags, debug, logsBuffer, makeWorkerURL};
