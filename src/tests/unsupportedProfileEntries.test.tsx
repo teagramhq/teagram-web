@@ -159,6 +159,22 @@ describe('a profile', () => {
   });
 
   it.each([
+    ['neither a policy URL nor a /privacy command', {}, false],
+    ['a policy URL', {privacy_policy_url: 'https://example.com/policy'}, true],
+    ['a /privacy command', {commands: [{_: 'botCommand', command: 'privacy', description: 'Policy'}]}, true]
+  ])('of a bot with %s shows the Privacy Policy row only if there is a policy', async(_, botInfo, shown) => {
+    const userId = 9 as UserId;
+    const mainSection = PeerProfile.MainSection;
+    PeerProfile.MainSection = () => <PeerProfile.BotPrivacyPolicy />;
+    await show(userId.toPeerId(false), {_: 'user', id: userId, first_name: 'Robo', pFlags: {bot: true}}, {
+      _: 'userFull', id: userId, pFlags: {}, bot_info: {_: 'botInfo', pFlags: {}, ...botInfo}
+    });
+    PeerProfile.MainSection = mainSection;
+
+    expect(root.textContent.includes('BotPrivacyPolicy')).toBe(shown);
+  });
+
+  it.each([
     ['off', {}, false],
     ['on', {translations_manual_enabled: 'enabled'}, true],
     ['on for a frozen account', {translations_manual_enabled: 'enabled', freeze_since_date: 1}, false]

@@ -18,6 +18,18 @@ vi.mock('@components/buttonMenuToggle', async(importOriginal) => ({
 vi.mock('@lib/apiManagerProxy', () => ({default: {addEventListener: vi.fn(), getState: vi.fn(async() => ({}))}}));
 vi.mock('@lib/appImManager', () => ({default: {}}));
 vi.mock('@components/sidebarRight', () => ({default: {}}));
+const moreMenus = vi.hoisted(() => [] as any[][]);
+vi.mock('@components/buttonMenu', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@components/buttonMenu')>(),
+  default: async(options: {buttons: any[]}) => {
+    moreMenus.push(options.buttons);
+    const menu = document.createElement('div');
+    options.buttons.forEach((button) => {
+      button.element = document.createElement('div');
+    });
+    return menu;
+  }
+}));
 vi.mock('@components/searchGroup', async(importOriginal) => ({
   ...await importOriginal<typeof import('@components/searchGroup')>(),
   createSearchGroup: () => ({list: document.createElement('div'), setNameRight: (): void => undefined})
@@ -25,6 +37,8 @@ vi.mock('@components/searchGroup', async(importOriginal) => ({
 
 import {AppSidebarLeft} from '@components/sidebarLeft';
 import {getMiddleware} from '@helpers/middleware';
+import themeController from '@helpers/themeController';
+import App from '@config/app';
 
 const sidebar = (fields: Record<string, any> = {}): any => Object.assign(Object.create(AppSidebarLeft.prototype), {
   managers: {},
@@ -61,4 +75,47 @@ test('the search has no Posts and no Apps tab', () => {
 
   expect(() => search.createSearch(SearchSuper)).toThrow('enough');
   expect(tabs).toEqual(['chats', 'channels', 'media', 'links', 'files', 'music', 'voice']);
+});
+
+test('More has no Telegram Features, and Report Bug opens the tracker of Teagram Web in a new tab', async() => {
+  moreMenus.length = 0;
+  vi.spyOn(themeController, 'isNight').mockReturnValue(false);
+  await sidebar().createMoreSubmenu({middleware: () => true}, () => {});
+
+  const buttons = moreMenus[0];
+  expect(texts(buttons)).not.toContain('TelegramFeatures');
+  expect(buttons.find((button) => button.icon === 'help')).toBeUndefined();
+
+  // * one divider opens the help entries, and none is left at the end
+  const reportBug = buttons.find((button) => button.text === 'ReportBug');
+  expect(reportBug.separator).toBe(true);
+  expect(buttons.filter((button) => button.separator)).toEqual([reportBug]);
+
+  let opened: HTMLAnchorElement;
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function(this: HTMLAnchorElement) {
+    opened = this;
+  });
+  reportBug.onClick();
+  click.mockRestore();
+
+  expect(opened.href).toBe('https://github.com/teagramhq/teagram-web/issues');
+  expect(opened.target).toBe('_blank');
+});
+
+test('on the main domain, More keeps its one divider on the switch to Web A, ahead of Report Bug', async() => {
+  moreMenus.length = 0;
+  vi.spyOn(themeController, 'isNight').mockReturnValue(false);
+  const {isMainDomain} = App;
+  App.isMainDomain = true;
+  try {
+    await sidebar().createMoreSubmenu({middleware: () => true}, () => {});
+  } finally {
+    App.isMainDomain = isMainDomain;
+  }
+
+  const buttons = moreMenus[0];
+  const switchToA = texts(buttons).indexOf('ChatList.Menu.SwitchTo.A');
+  expect(switchToA).toBeGreaterThanOrEqual(0);
+  expect(buttons.filter((button) => button.separator)).toEqual([buttons[switchToA]]);
+  expect(texts(buttons).indexOf('ReportBug')).toBeGreaterThan(switchToA);
 });

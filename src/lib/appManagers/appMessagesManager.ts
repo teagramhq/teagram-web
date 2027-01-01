@@ -12585,7 +12585,7 @@ export class AppMessagesManager extends AppManager {
         id: fromId,
         pFlags: {verified: true},
         access_hash: '0',
-        first_name: 'Telegram',
+        first_name: 'Teagram',
         phone: '42777'
       }]);
     }

@@ -3956,7 +3956,7 @@ test('creates a guest on the default server and opens a v1 profile link', async(
           activePeerSet: manager?.chat?.peerId !== undefined,
           chatConnected: !!manager?.chat?.container?.isConnected,
           errorToast: !!document.body.textContent?.includes('An error occurred'),
-          noUsernameToast: !!document.body.textContent?.includes('There is no Telegram account with this username.')
+          noUsernameToast: !!document.body.textContent?.includes('There is no Teagram account with this username.')
         };
       }, targetPeerId).catch(() => 'page state unavailable');
       throw new Error(`the target chat did not open after reload: ${JSON.stringify(state)}`);

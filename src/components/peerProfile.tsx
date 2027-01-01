@@ -61,7 +61,7 @@ import choosePhotoSize from '@appManagers/utils/photos/choosePhotoSize';
 import wrapPhoto from './wrappers/photo';
 import {unwrap} from 'solid-js/store';
 import Button from '@components/buttonTsx';
-import {openBotPrivacyPolicy} from '@helpers/getBotPrivacyPolicy';
+import {openBotPrivacyPolicy, resolveBotPrivacyPolicy} from '@helpers/getBotPrivacyPolicy';
 import showAddBotToChat from '@components/popups/addBotToChat';
 import getAddBotToChatAction from '@appManagers/utils/bots/getAddBotToChatAction';
 import CommunityPeerDialogList
@@ -1146,7 +1146,7 @@ PeerProfile.BotPrivacyPolicy = () => {
   });
 
   return (
-    <Show when={isBot()}>
+    <Show when={isBot() && resolveBotPrivacyPolicy(botInfo())}>
       <Row clickable={onClick}>
         <Row.Icon icon="policy_filled" />
         <Row.Title>{i18n('BotPrivacyPolicy')}</Row.Title>
