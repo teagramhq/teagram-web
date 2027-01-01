@@ -2035,10 +2035,11 @@ export class AppImManager extends EventListenerBase<{
     // * a newer link takes this one's place, one that changes no chat too
     let outdated: boolean;
     onNextLink.push(() => outdated = true);
-    const askedAt = Date.now();
+    // * an earlier load of the same link hands its time on
+    const askedAt = this.linkAskedAt || Date.now();
     const left = () => outdated || isSessionLeaving(session) || this.chat !== chat || change() !== was;
     // * whichever comes first: the code, or the end of the link's time
-    return Promise.race([load, pause(15000).then((): never => {
+    return Promise.race([load, pause(askedAt + 15000 - Date.now()).then((): never => {
       throw new Error('link code timeout (15 s)');
     })]).then((loaded) => {
       if(left()) return;
@@ -2048,6 +2049,12 @@ export class AppImManager extends EventListenerBase<{
       this.linkAskedAt = undefined;
       return opening;
     }).catch((error: unknown) => this.reportFragmentLinkLoadFailure(error, '', left()));
+  }
+
+  // * a private post's code (type 3) has the link's own limits, the app's start included. One that
+  // * names a server is routed at once while the app starts, as other links are
+  private isTimedFragment(hash: string) {
+    return /^#~[QY][w-z0-9_-]/.test(hash) && (hash[2] === 'Q' || this.startupLink.phase === 'ready');
   }
 
   private loadFragmentRoute(hash: string, isDefaultServer: boolean, alreadyCaptured = false, routeId?: number) {
@@ -2067,23 +2074,22 @@ export class AppImManager extends EventListenerBase<{
       }
     };
 
-    // * a private post's code (type 3) has the link's own limits, the app's start included. One that
-    // * names a server is routed at once while the app starts, as other links are
-    if(/^#~[QY][w-z0-9_-]/.test(hash) && (hash[2] === 'Q' || this.startupLink.phase === 'ready')) void this.openWhenLoaded(Promise.all([load, this.startupReady]).then(([links]) => links), route);
+    if(this.isTimedFragment(hash)) void this.openWhenLoaded(Promise.all([load, this.startupReady]).then(([links]) => links), route);
     else void handleFragmentLinkLoad(load, route, (error) => this.reportFragmentLinkLoadFailure(error, hash));
   }
 
   // A tab opened for a linked server holds its first link until that server's sign-in is ready.
-  private async routeCrossServerProfileFragment(hash: string, routeId: number) {
-    try {
-      const {isCrossServerProfileFragmentAllowed, isCrossServerProfileFragmentPending} = await import('@lib/crossServerFragment');
+  private routeCrossServerProfileFragment(hash: string, routeId: number) {
+    const load = import('@lib/crossServerFragment');
+    const route = ({isCrossServerProfileFragmentAllowed, isCrossServerProfileFragmentPending}: Awaited<typeof load>) => {
       if(this.startupLink.routeId !== routeId) return;
       const allowed = isCrossServerProfileFragmentAllowed(hash);
       if(isCrossServerProfileFragmentPending(hash) && !allowed) return;
       this.loadFragmentRoute(hash, getRuntimeServerId() === 'default' || allowed, false, routeId);
-    } catch(error) {
-      this.reportFragmentLinkLoadFailure(error, hash);
-    }
+    };
+
+    if(this.isTimedFragment(hash)) void this.openWhenLoaded(load, route);
+    else void load.then(route).catch((error: unknown) => this.reportFragmentLinkLoadFailure(error, hash));
   }
 
   private onHashChangeUnsafe = (saveState?: boolean, capturedHash?: string) => {
@@ -2097,7 +2103,7 @@ export class AppImManager extends EventListenerBase<{
       linkAsked();
       // The decoder, router and opener are a separate chunk: they stay off the startup path until a fragment link arrives.
       if(hasCrossServerProfileContext()) {
-        void this.routeCrossServerProfileFragment(hash, routeId);
+        this.routeCrossServerProfileFragment(hash, routeId);
         return;
       }
       this.loadFragmentRoute(hash, getRuntimeServerId() === 'default', capturedHash !== undefined, routeId);

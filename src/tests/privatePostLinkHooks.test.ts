@@ -12,6 +12,7 @@ import {openBotAddToChatLink} from '@lib/openChatInvitePopup';
 import {PEER_CHANGED_ERROR} from '@components/chat/peerChangedError';
 import {setCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import {openPrivatePostLink} from '@lib/openPrivatePostLink';
+import {CROSS_SERVER_PROFILE_CONTEXT_KEY} from '@config/serverHost';
 
 /** What opening a private post link relies on in the chat list's storage, the chat and the link processor */
 
@@ -302,6 +303,75 @@ describe('a private post link whose code is still loading', () => {
       await vi.advanceTimersByTimeAsync(0);
 
       expect(mocks.toastNew.mock.calls).toEqual(general);
+    });
+
+    // * a tab opened for a linked server looks up first whether it may route the link
+    describe('and holds a linked server\'s profile', () => {
+      let lookup: ReturnType<typeof deferredPromise<void>>;
+
+      beforeEach(() => {
+        lookup = deferredPromise();
+        sessionStorage.setItem(CROSS_SERVER_PROFILE_CONTEXT_KEY, JSON.stringify({host: 'linked.example', ready: true}));
+        vi.resetModules();
+        vi.doMock('@lib/crossServerFragment', async(importOriginal) => {
+          const original = await importOriginal();
+          await lookup;
+          return original;
+        });
+      });
+
+      afterEach(async() => {
+        lookup.resolve();
+        await vi.dynamicImportSettled();
+        vi.doUnmock('@lib/crossServerFragment');
+        sessionStorage.clear();
+      });
+
+      it('counts the 15 seconds from the link while that lookup stalls', async() => {
+        ask();
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(mocks.toastNew.mock.calls).toEqual(general);
+
+        start();
+        load.resolve(code);
+        lookup.resolve();
+        await vi.dynamicImportSettled();
+        await vi.advanceTimersByTimeAsync(20_000);
+
+        expect(open).not.toHaveBeenCalled();
+        expect(mocks.toastNew).toHaveBeenCalledTimes(1);
+        expect(location.hash).toBe(fragment);
+      });
+
+      it('hands what is left of them on once that lookup is done', async() => {
+        const askedAt = Date.now();
+        let told: number;
+        open.mockImplementation(() => told = manager.linkAskedAt);
+        start();
+        ask();
+        await vi.advanceTimersByTimeAsync(10_000);
+        lookup.resolve();
+        await vi.waitFor(() => expect(mocks.loadFragmentLinks).toHaveBeenCalled());
+        load.resolve(code);
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(open).toHaveBeenCalledTimes(1);
+        expect(told).toBe(askedAt);
+        expect(mocks.toastNew).not.toHaveBeenCalled();
+      });
+
+      it('gives its code no more than what is left of them', async() => {
+        const askedAt = Date.now();
+        start();
+        ask();
+        await vi.advanceTimersByTimeAsync(10_000);
+        lookup.resolve();
+        await vi.waitFor(() => expect(mocks.loadFragmentLinks).toHaveBeenCalled());
+        // * the wait above moves the clock a little itself
+        await vi.advanceTimersByTimeAsync(askedAt + 15_000 - Date.now());
+
+        expect(mocks.toastNew.mock.calls).toEqual(general);
+      });
     });
 
     it('speaks for the newer of two links alone', async() => {
