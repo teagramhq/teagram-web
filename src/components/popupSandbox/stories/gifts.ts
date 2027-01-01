@@ -15,14 +15,6 @@ import type {StarGift} from '@layer';
 
 defineStories('Star gifts', [
   {
-    id: 'gift/send',
-    title: 'Send a gift',
-    open: async(ctx) => {
-      const {default: showSendGiftPopup} = await import('@components/popups/sendGift');
-      showSendGiftPopup({peerId: ctx.peer('private')});
-    }
-  },
-  {
     id: 'gift/info',
     title: 'Gift info — collectible',
     open: async(ctx: PopupStoryContext) => {

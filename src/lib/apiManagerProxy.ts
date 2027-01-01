@@ -1824,10 +1824,13 @@ class ApiManagerProxy extends MTProtoMessagePort {
     });
   }
 
+  /**
+   * The server sells no Premium, so whatever upstream hides where it can't be bought stays hidden.
+   * It still answers only once the config is in: the chat list's rows wait for this, and painted
+   * sooner they'd show before the first page replaces the saved one.
+   */
   public isPremiumPurchaseBlocked(): MaybePromise<boolean> {
-    return callbackify(this.getAppConfig(), (appConfig) => {
-      return !!appConfig.premium_purchase_blocked;
-    });
+    return callbackify(this.getAppConfig(), () => true);
   }
 
   public async hasSomeonePremium() {

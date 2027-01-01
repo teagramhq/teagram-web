@@ -1,10 +1,9 @@
-import {createEffect, createResource, createSignal, JSX, onCleanup, onMount, Show} from 'solid-js';
+import {createResource, onCleanup, onMount, Show} from 'solid-js';
 import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import {usePromiseCollector} from '@components/solidJsTabs/promiseCollector';
 import {useHotReloadGuard} from '@lib/solidjs/hotReloadGuard';
 import {type AppEditProfileTab} from '@components/solidJsTabs/tabs';
 import Section from '@components/section';
-import Row from '@components/rowTsx';
 import {InputFieldTsx} from '@components/inputFieldTsx';
 import {i18n, LangPackKey} from '@lib/langPack';
 import rootScope from '@lib/rootScope';
@@ -13,25 +12,20 @@ import EditPeer from '@components/editPeer';
 import InputField from '@components/inputField';
 import {UsernameInputField} from '@components/usernameInputField';
 import UsernamesSection from '@components/usernamesSection';
-import wrapPeerTitle from '@components/wrappers/peerTitle';
 import wordString from '@components/popups/wordString';
 import {toastNew} from '@components/toast';
 import {attachClickEvent} from '@helpers/dom/clickEvent';
 import {purchaseUsernameCaption} from '@components/sidebarLeft/tabs/purchaseUsernameCaption';
-import {BusinessWorkHours, ConnectedBot, User, UserFull} from '@layer';
-import OpeningHours from '@helpers/openingHours';
+import {User, UserFull} from '@layer';
 import {trackAvatarUpload} from '@stores/avatarUpload';
 import {useAppConfig} from '@stores/appState';
-import usePremium from '@stores/premium';
-import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 
 type AppEditProfileTabType = typeof AppEditProfileTab;
 
 export type EditProfileTabPayload = {
   bioMaxLength: MaybePromise<number>,
   user: MaybePromise<User.user>,
-  userFull: MaybePromise<UserFull.userFull>,
-  connectedBot: MaybePromise<ConnectedBot.connectedBot | undefined>
+  userFull: MaybePromise<UserFull.userFull>
 };
 
 const getUsernameSaveErrorLangKey = (error: unknown): LangPackKey => {
@@ -63,7 +57,7 @@ const EditProfileTab = () => {
 
   return (
     <Show when={data()}>
-      <EditProfileForm data={data()} connectedBot={payload.connectedBot} />
+      <EditProfileForm data={data()} />
     </Show>
   );
 };
@@ -79,7 +73,6 @@ type FormData = {
 
 const EditProfileForm = (props: {
   data: FormData,
-  connectedBot: MaybePromise<ConnectedBot.connectedBot | undefined>
 }) => {
   const [tab] = useSuperTab<AppEditProfileTabType>();
   const {user, userFull, bioMaxLength} = props.data;
@@ -110,61 +103,8 @@ const EditProfileForm = (props: {
     tab.listenerSetter.add(field.input)('input', editPeer.handleChange);
   };
 
-  const premium = usePremium();
-  const [businessWorkHours, setBusinessWorkHours] = createSignal(userFull.business_work_hours);
-  const [businessLocation, setBusinessLocation] = createSignal(userFull.business_location);
-  const [connectedBot, setConnectedBot] = createSignal<ConnectedBot.connectedBot>();
-  const [connectedBotLoaded, setConnectedBotLoaded] = createSignal(false);
-  const [connectedBotLoadFailed, setConnectedBotLoadFailed] = createSignal(false);
-  const [chatAutomationTitle, setChatAutomationTitle] = createSignal<JSX.Element>(i18n('Loading'));
-
-  /** `open 24/7`, or how many days of the week have hours — the row's value. */
-  const businessHoursSummary = () => {
-    const hours = businessWorkHours() as BusinessWorkHours.businessWorkHours;
-    if(OpeningHours.is24x7(hours)) {
-      return i18n('BusinessHoursProfileFullOpen');
-    }
-
-    const openDays = OpeningHours.getDaysHours(hours.weekly_open).filter((periods) => periods.length);
-    return i18n('Days', [openDays.length]);
-  };
-
   let cleanedUp = false;
-  let connectedBotVersion = 0;
   onCleanup(() => cleanedUp = true);
-  const setConnectedBotFromUpdate = (bot?: ConnectedBot.connectedBot) => {
-    if(cleanedUp) return;
-    ++connectedBotVersion;
-    setConnectedBot(bot);
-    setConnectedBotLoadFailed(false);
-    setConnectedBotLoaded(true);
-  };
-
-  const loadConnectedBot = async(promise: MaybePromise<ConnectedBot.connectedBot | undefined>) => {
-    const requestVersion = ++connectedBotVersion;
-    setConnectedBotLoadFailed(false);
-    setConnectedBotLoaded(false);
-
-    try {
-      const bot = await Promise.resolve(promise);
-      if(cleanedUp || requestVersion !== connectedBotVersion) {
-        return false;
-      }
-
-      setConnectedBot(bot);
-      setConnectedBotLoaded(true);
-      return true;
-    } catch{
-      if(!cleanedUp && requestVersion === connectedBotVersion) {
-        setConnectedBotLoadFailed(true);
-      }
-
-      return false;
-    }
-  };
-
-  loadConnectedBot(props.connectedBot);
-
   let saveInProgress = false;
   const originalHandleChange = editPeer.handleChange;
   editPeer.handleChange = () => {
@@ -176,57 +116,6 @@ const EditProfileForm = (props: {
   };
 
   const {setUsername: setPurchaseUsername, element: purchaseEl} = purchaseUsernameCaption();
-
-  let chatAutomationTitleVersion = 0;
-  createEffect(() => {
-    const loaded = connectedBotLoaded();
-    const failed = connectedBotLoadFailed();
-    const bot = connectedBot();
-    const version = ++chatAutomationTitleVersion;
-    if(failed) {
-      setChatAutomationTitle(i18n('ChatAutomation.LoadFailed'));
-    } else if(!loaded) {
-      setChatAutomationTitle(i18n('Loading'));
-    } else if(!bot) {
-      setChatAutomationTitle(i18n('ChatAutomation.Off'));
-    } else {
-      wrapPeerTitle({peerId: (bot.bot_id as UserId).toPeerId(false)}).then((title) => {
-        if(!cleanedUp && version === chatAutomationTitleVersion) setChatAutomationTitle(title);
-      });
-    }
-  });
-
-  tab.listenerSetter.add(rootScope)('chat_automation_update', setConnectedBotFromUpdate);
-
-  // The business sub-tabs write straight into the cached userFull, so the two rows
-  // below follow along without re-opening Edit Profile.
-  tab.listenerSetter.add(rootScope)('user_full_update', async(userId) => {
-    if(userId !== rootScope.myId.toUserId()) return;
-
-    const fresh = await tab.managers.appProfileManager.getCachedFullUser(userId);
-    if(cleanedUp || !fresh) return;
-
-    setBusinessWorkHours(fresh.business_work_hours);
-    setBusinessLocation(fresh.business_location);
-  });
-
-  const openChatAutomation = async() => {
-    if(cleanedUp) return;
-    if(connectedBotLoadFailed()) {
-      await loadConnectedBot(tab.managers.appBusinessManager.getConnectedBot(true));
-      if(cleanedUp) return;
-      if(!connectedBotLoaded()) {
-        toastNew({langPackKey: 'Error.AnError'});
-        return;
-      }
-    }
-
-    if(!connectedBotLoaded()) {
-      return;
-    }
-
-    tab.slider.createTab(hotReloadGuard.tabs.AppChatAutomationTab).open({connectedBot: connectedBot()});
-  };
 
   const onSave = async() => {
     if(cleanedUp || saveInProgress) return;
@@ -408,44 +297,6 @@ const EditProfileForm = (props: {
         usernameInputField={usernameInputField}
       />
 
-      <Section
-        name="TelegramBusiness"
-        caption={i18n(premium() ? 'TelegramBusinessSubscribedSubtitle' : 'TelegramBusinessSubtitle')}
-      >
-        <Row clickable={() => hotReloadGuard.tabs.openBusinessEditorTab(tab.slider, hotReloadGuard.tabs.AppBusinessHoursTab)}>
-          <Row.Icon icon="time_filled" />
-          <Row.Title
-            titleRight={businessWorkHours() ? businessHoursSummary() : i18n('Off')}
-            titleRightSecondary
-          >
-            {i18n('BusinessHours')}
-          </Row.Title>
-        </Row>
-        <Row clickable={() => hotReloadGuard.tabs.openBusinessEditorTab(tab.slider, hotReloadGuard.tabs.AppBusinessLocationTab)}>
-          <Row.Icon icon="location_filled" />
-          <Row.Title
-            titleRight={businessLocation()?.address || i18n('Off')}
-            titleRightSecondary
-          >
-            {i18n('BusinessLocation')}
-          </Row.Title>
-        </Row>
-      </Section>
-
-      <Section
-        name="ChatAutomation.Title"
-        caption="ChatAutomation.ProfileDescription"
-      >
-        <Row
-          disabled={!connectedBotLoaded() && !connectedBotLoadFailed()}
-          clickable={openChatAutomation}
-        >
-          <Row.Icon icon="bot_filled" />
-          <Row.Title titleRight={!connectedBot() && <span class="primary">{chatAutomationTitle()}</span>}>
-            {connectedBot() ? chatAutomationTitle() : i18n('ChatAutomation.ProfileLabel')}
-          </Row.Title>
-        </Row>
-      </Section>
     </>
   );
 };

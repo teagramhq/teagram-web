@@ -5,22 +5,19 @@
  * https://github.com/zhukov/webogram/blob/master/LICENSE
  */
 
-import {Document, DocumentAttribute, PhotoSize, WallPaper} from '@layer';
+import {Document, DocumentAttribute, PhotoSize} from '@layer';
 import {ReferenceContext} from '@lib/storages/references';
 import {getFullDate} from '@helpers/date/getFullDate';
 import isObject from '@helpers/object/isObject';
 import safeReplaceArrayInObject from '@helpers/object/safeReplaceArrayInObject';
 import {AppManager} from '@appManagers/manager';
 import wrapPlainText from '@lib/richTextProcessor/wrapPlainText';
-import assumeType from '@helpers/assumeType';
 import {getEnvironment} from '@environment/utils';
 import MTProtoMessagePort from '@lib/mainWorker/mainMessagePort';
 import getDocumentInputFileLocation from '@appManagers/utils/docs/getDocumentInputFileLocation';
 import getDocumentURL from '@appManagers/utils/docs/getDocumentURL';
 import makeError from '@helpers/makeError';
 import {EXTENSION_MIME_TYPE_MAP} from '@environment/mimeTypeMap';
-import {THUMB_TYPE_FULL} from '@appManagers/constants';
-import tsNow from '@helpers/tsNow';
 import appManagersManager from '@appManagers/appManagersManager';
 import tryPatchMp4 from '@helpers/fixChromiumMp4';
 import StickerType from '@config/stickerType';
@@ -31,9 +28,6 @@ export type MyDocument = Document.document;
 
 // TODO: если залить картинку файлом, а потом перезайти в диалог - превьюшка заново скачается
 
-type WallPaperId = WallPaper.wallPaper['id'];
-
-let uploadWallPaperTempId = 0;
 const FIXED_CHROMIUM_MP4_CACHE_LIMIT = 2;
 const FIXED_CHROMIUM_MP4_CACHE_BYTES_LIMIT = 32 * 1024 * 1024;
 
@@ -49,13 +43,6 @@ export class AppDocsManager extends AppManager {
     [docId: DocId]: MyDocument
   };
 
-  private uploadingWallPapers: {
-    [id: WallPaperId]: {
-      document: MyDocument,
-      file: File
-    }
-  };
-
   private fixingChromiumMp4: Map<string, FixedChromiumMp4CacheEntry>;
   private fixingChromiumMp4ObjectURLCache: SharedObjectUrlCache<string>;
 
@@ -65,7 +52,6 @@ export class AppDocsManager extends AppManager {
 
   protected after() {
     this.docs = {};
-    this.uploadingWallPapers = {};
     this.fixingChromiumMp4 = new Map();
     this.fixingChromiumMp4ObjectURLCache = new SharedObjectUrlCache<string>({
       getOwner: (src) => makeObjectUrlOwner('fixed-mp4', this.getAccountNumber(), src),
@@ -348,79 +334,6 @@ export class AppDocsManager extends AppManager {
 
     doc.pFlags.stickerThumbConverted = true;
     thumb.bytes = bytes;
-  }
-
-  public prepareWallPaperUpload(file: File) {
-    const id = 'wallpaper-upload-' + ++uploadWallPaperTempId;
-
-    const thumb = {
-      _: 'photoSize',
-      h: 0,
-      w: 0,
-      location: {} as any,
-      size: file.size,
-      type: THUMB_TYPE_FULL
-    } as PhotoSize.photoSize;
-    let document: MyDocument = {
-      _: 'document',
-      access_hash: '',
-      attributes: [],
-      dc_id: 0,
-      file_reference: [],
-      id,
-      mime_type: file.type as MTMimeType,
-      size: file.size,
-      date: tsNow(true),
-      pFlags: {},
-      thumbs: [thumb],
-      file_name: file.name
-    };
-
-    document = this.saveDoc(document);
-
-    this.thumbsStorage.setCacheContextBlob(document, undefined, file, file.size);
-
-    const wallpaper: WallPaper.wallPaper = {
-      _: 'wallPaper',
-      access_hash: '',
-      document: document,
-      id,
-      slug: id,
-      pFlags: {}
-    };
-
-    this.uploadingWallPapers[id] = {
-      document,
-      file
-    };
-
-    return wallpaper;
-  }
-
-  public uploadWallPaper(id: WallPaperId) {
-    const {document, file} = this.uploadingWallPapers[id];
-    delete this.uploadingWallPapers[id];
-
-    const upload = this.apiFileManager.upload({file, fileName: file.name});
-    return upload.then((inputFile) => {
-      return this.apiManager.invokeApi('account.uploadWallPaper', {
-        file: inputFile,
-        mime_type: file.type,
-        settings: {
-          _: 'wallPaperSettings',
-          pFlags: {}
-        }
-      }).then((wallPaper) => {
-        assumeType<WallPaper.wallPaper>(wallPaper);
-        wallPaper.document = this.saveDoc(wallPaper.document);
-        this.thumbsStorage.moveCacheContext(document, wallPaper.document);
-
-        return wallPaper;
-      });
-    }).catch((error) => {
-      this.thumbsStorage.deleteCacheContext(document);
-      throw error;
-    });
   }
 
   public requestDocPart(docId: DocId, dcId: number, offset: number, limit: number) {

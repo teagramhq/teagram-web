@@ -1,21 +1,14 @@
-import {Component, createEffect, createRoot, createSignal, For, JSX, onMount, Show} from 'solid-js';
+import {Component, createEffect, createRoot, createSignal, JSX, onMount, Show} from 'solid-js';
 import {createStore, SetStoreFunction} from 'solid-js/store';
-import {AccountPassword, GlobalPrivacySettings, InputPrivacyKey, Passkey, WebAuthorization} from '@layer';
+import {AccountPassword, InputPrivacyKey, Passkey, WebAuthorization} from '@layer';
 import rootScope from '@lib/rootScope';
 import {i18n, LangPackKey} from '@lib/langPack';
 import CheckboxFieldTsx from '@components/checkboxFieldTsx';
-import showPeerPopup from '@components/popups/peer';
-import Button from '@components/buttonTsx';
 import Section from '@components/section';
-import toggleDisability from '@helpers/dom/toggleDisability';
 import convertKeyToInputKey from '@helpers/string/convertKeyToInputKey';
 import getPrivacyRulesDetails from '@appManagers/utils/privacy/getPrivacyRulesDetails';
 import PrivacyType from '@appManagers/utils/privacy/privacyType';
-import confirmationPopup, {PopupConfirmationOptions} from '@components/confirmationPopup';
-import noop from '@helpers/noop';
 import {toastNew} from '@components/toast';
-import apiManagerProxy from '@lib/apiManagerProxy';
-import Icon from '@components/icon';
 import {joinDeepPath} from '@helpers/object/setDeepProperty';
 import createAgeVerification from '@components/popups/ageVerification';
 import {clearSensitiveSpoilers} from '@components/wrappers/mediaSpoiler';
@@ -24,13 +17,11 @@ import {openChangeLoginEmailTab} from '@components/sidebarLeft/tabs/changeLoginE
 import {wrapEmailPattern} from '@components/emailVerification';
 import IS_WEB_AUTHN_SUPPORTED from '@environment/webAuthn';
 import showPasskeyPopup from '@components/popups/passkey';
-import {findExistingOrCreateCustomOption} from '@components/sidebarLeft/tabs/autoDeleteMessages/options';
 import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import {usePromiseCollector} from '@components/solidJsTabs/promiseCollector';
 import type {AppPrivacyAndSecurityTab} from '@components/solidJsTabs/tabs';
 import Row from '@components/rowTsx';
 import {renderComponent} from '@helpers/solid/renderComponent';
-import type {AppPrivacyLastSeenTab} from '@components/solidJsTabs/tabs';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 
 const PrivacyAndSecurity: Component = () => {
@@ -44,61 +35,9 @@ const PrivacyAndSecurity: Component = () => {
   let privacyContent!: HTMLElement;
   let newChatsContent!: HTMLElement;
   let sensitiveContent!: HTMLElement;
-  let clearButton!: HTMLElement;
-  let deleteButton!: HTMLElement;
 
-  const [privacyCaption, setPrivacyCaption] = createSignal<LangPackKey>();
   const [newChatsHidden, setNewChatsHidden] = createSignal(false);
   const [sensitiveHidden, setSensitiveHidden] = createSignal(true);
-
-  const onClearClick = () => {
-    const options: PopupConfirmationOptions = {
-      titleLangKey: 'PrivacyPaymentsClearAlertTitle',
-      descriptionLangKey: 'PrivacyPaymentsClearAlertText',
-      button: {
-        langKey: 'Clear'
-      },
-      checkboxes: [{
-        text: 'PrivacyClearShipping',
-        checked: true
-      }, {
-        text: 'PrivacyClearPayment',
-        checked: true
-      }]
-    };
-
-    confirmationPopup(options).then(() => {
-      const [info, payment] = options.checkboxes.map((c) => c.checkboxField.checked);
-      const toggle = toggleDisability([clearButton], true);
-      tab.managers.appPaymentsManager.clearSavedInfo(info, payment).then(() => {
-        if(!info && !payment) {
-          return;
-        }
-
-        toggle();
-        toastNew({
-          langPackKey: info && payment ? 'PrivacyPaymentsPaymentShippingCleared' : (info ? 'PrivacyPaymentsShippingInfoCleared' : 'PrivacyPaymentsPaymentInfoCleared')
-        });
-      });
-    }, noop);
-  };
-
-  const onDeleteClick = () => {
-    showPeerPopup('popup-delete-drafts', {
-      buttons: [{
-        langKey: 'Delete',
-        callback: () => {
-          const toggle = toggleDisability([deleteButton], true);
-          tab.managers.appDraftsManager.clearAllDrafts().then(() => {
-            toggle();
-          });
-        },
-        isDanger: true
-      }],
-      titleLangKey: 'AreYouSureClearDraftsTitle',
-      descriptionLangKey: 'AreYouSureClearDrafts'
-    });
-  };
 
   onMount(() => {
     tab.container.classList.add('dont-u-dare-block-me');
@@ -113,15 +52,12 @@ const PrivacyAndSecurity: Component = () => {
         let websites: WebAuthorization[];
         let passkeys: Passkey[];
         let setPasskeys: SetStoreFunction<Passkey[]>;
-        let autoDeletePeriod: number;
 
         const [blockedSubtitle, setBlockedSubtitle] = createSignal<JSX.Element>(i18n(SUBTITLE));
         const [blockedFrozen, setBlockedFrozen] = createSignal(true);
         const [websitesSubtitle, setWebsitesSubtitle] = createSignal<JSX.Element>(i18n(SUBTITLE));
         const [websitesFrozen, setWebsitesFrozen] = createSignal(true);
         const [websitesHidden, setWebsitesHidden] = createSignal(false);
-        const [autoDeleteSubtitle, setAutoDeleteSubtitle] = createSignal<JSX.Element>(i18n(SUBTITLE));
-        const [autoDeleteFrozen, setAutoDeleteFrozen] = createSignal(true);
         const [passcodeSubtitle, setPasscodeSubtitle] = createSignal<JSX.Element>(i18n(SUBTITLE));
         const [passcodeFrozen, setPasscodeFrozen] = createSignal(true);
         const [twoFactorSubtitle, setTwoFactorSubtitle] = createSignal<JSX.Element>(i18n(SUBTITLE));
@@ -195,20 +131,6 @@ const PrivacyAndSecurity: Component = () => {
                 <Row.Icon icon="mention_filled" />
                 <Row.Title>{i18n('OtherWebSessions')}</Row.Title>
                 <Row.Subtitle>{websitesSubtitle()}</Row.Subtitle>
-              </Row>
-              <Row clickable={() => {
-                if(autoDeleteFrozen() || isNaN(autoDeletePeriod)) return;
-                tab.slider.createTab(hotReloadGuard.tabs.AppMessagesAutoDeleteTab).open({
-                  period: autoDeletePeriod,
-                  onSaved: (period) => {
-                    autoDeletePeriod = period;
-                    updateAutoDeleteRow();
-                  }
-                });
-              }}>
-                <Row.Icon icon="auto_delete_filled" />
-                <Row.Title>{i18n('AutoDeleteMessages')}</Row.Title>
-                <Row.Subtitle>{autoDeleteSubtitle()}</Row.Subtitle>
               </Row>
               <Row clickable={() => !passcodeFrozen() && hotReloadGuard.tabs.AppPasscodeLockTab.openChecked(tab.slider)}>
                 <Row.Icon icon="key_filled" />
@@ -308,184 +230,51 @@ const PrivacyAndSecurity: Component = () => {
 
         promises.push(updateActiveWebsites(p.webAuthorizations));
         updatePasskeys();
-
-
-        function updateAutoDeleteRow() {
-          setAutoDeleteSubtitle(
-            !autoDeletePeriod ?
-              i18n('Off') :
-              findExistingOrCreateCustomOption(autoDeletePeriod).label()
-          );
-        }
-
-        (async() => {
-          autoDeletePeriod = await tab.managers.appPrivacyManager.getDefaultAutoDeletePeriod();
-          updateAutoDeleteRow();
-          setAutoDeleteFrozen(false);
-        })();
       }
 
       {
-        const isPremiumFeaturesHidden = await apiManagerProxy.isPremiumFeaturesHidden();
-        setPrivacyCaption(isPremiumFeaturesHidden ? 'GroupsAndChannelsHelp' : 'Privacy.MessagesCaption');
-
-        type RowKey = InputPrivacyKey['_'] | (keyof GlobalPrivacySettings['pFlags']);
-        type PrivacyRow = {
-          key: RowKey,
-          title: JSX.Element,
-          clickable: () => void
-        };
-
-        const rowsByKeys: Partial<Record<RowKey, ReturnType<typeof createSignal<JSX.Element>>>> = {};
-        const rows: PrivacyRow[] = [];
-        const addRow = (key: RowKey, title: JSX.Element, clickable: () => void) => {
-          rowsByKeys[key] = createSignal<JSX.Element>(i18n(SUBTITLE));
-          rows.push({key, title, clickable});
-        };
-
-        const openTabWithGlobalPrivacy = async(
-          constructor: typeof AppPrivacyLastSeenTab,
-          key: RowKey
-        ) => {
-          const globalPrivacy = await p.globalPrivacy;
-          const subTab = tab.slider.createTab(constructor);
-          subTab.open(globalPrivacy);
-          subTab.eventListener.addEventListener('privacy', (privacy) => {
-            p.globalPrivacy = privacy;
-            updatePrivacyRow(key);
-          });
-        };
-
-        addRow('inputPrivacyKeyPhoneNumber', i18n('PrivacyPhoneTitle'), () => {
-          tab.slider.createTab(hotReloadGuard.tabs.AppPrivacyPhoneNumberTab).open();
-        });
-        addRow('inputPrivacyKeyStatusTimestamp', i18n('LastSeenTitle'), () => {
-          openTabWithGlobalPrivacy(hotReloadGuard.tabs.AppPrivacyLastSeenTab, 'inputPrivacyKeyStatusTimestamp');
-        });
-        addRow('inputPrivacyKeyProfilePhoto', i18n('PrivacyProfilePhotoTitle'), () => {
-          tab.slider.createTab(hotReloadGuard.tabs.AppPrivacyProfilePhotoTab).open();
-        });
-        addRow('inputPrivacyKeyAbout', i18n('Privacy.BioRow'), () => {
-          tab.slider.createTab(hotReloadGuard.tabs.AppPrivacyAboutTab).open();
-        });
-        addRow('inputPrivacyKeyPhoneCall', i18n('WhoCanCallMe'), () => {
-          tab.slider.createTab(hotReloadGuard.tabs.AppPrivacyCallsTab).open();
-        });
-        addRow('inputPrivacyKeyForwards', i18n('PrivacyForwardsTitle'), () => {
-          tab.slider.createTab(hotReloadGuard.tabs.AppPrivacyForwardMessagesTab).open();
-        });
-        addRow('inputPrivacyKeyChatInvite', i18n('WhoCanAddMe'), () => {
-          tab.slider.createTab(hotReloadGuard.tabs.AppPrivacyAddToGroupsTab).open();
-        });
-
-        const createPremiumTitle = (langKey: LangPackKey) => {
-          const fragment = document.createDocumentFragment();
-          const icon = Icon('star', 'privacy-premium-icon');
-          fragment.append(i18n(langKey), icon);
-          const onPremium = () => {
-            icon.classList.toggle('hide', !rootScope.premium);
-          };
-          onPremium();
-          tab.listenerSetter.add(rootScope)('premium_toggle', onPremium);
-          return fragment;
-        };
-
-        if(!isPremiumFeaturesHidden) {
-          addRow('inputPrivacyKeyVoiceMessages', createPremiumTitle('PrivacyVoiceMessagesTitle'), () => {
-            tab.slider.createTab(hotReloadGuard.tabs.AppPrivacyVoicesTab).open();
-          });
-          addRow('new_noncontact_peers_require_premium', createPremiumTitle('PrivacyMessagesTitle'), () => {
-            tab.slider.createTab(hotReloadGuard.tabs.AppPrivacyMessagesTab).open({
-              onSaved: (updatedPrivacy) => {
-                p.globalPrivacy = updatedPrivacy;
-                updatePrivacyRow('new_noncontact_peers_require_premium');
-              }
-            });
-          });
-        }
-
-        addRow('inputPrivacyKeyBirthday', i18n('Privacy.BirthdayRow'), () => {
-          tab.slider.createTab(hotReloadGuard.tabs.AppPrivacyBirthdayTab).open();
-        });
-        addRow('inputPrivacyKeyStarGiftsAutoSave', i18n('Privacy.GiftsRow'), () => {
-          openTabWithGlobalPrivacy(hotReloadGuard.tabs.AppPrivacyGiftsTab, 'inputPrivacyKeyStarGiftsAutoSave');
-        });
-        addRow('inputPrivacyKeySavedMusic', i18n('Privacy.SavedMusicRow'), () => {
-          tab.slider.createTab(hotReloadGuard.tabs.AppPrivacySavedMusicTab).open();
-        });
+        const [lastSeenSubtitle, setLastSeenSubtitle] = createSignal<JSX.Element>(i18n(SUBTITLE));
+        const key: InputPrivacyKey['_'] = 'inputPrivacyKeyStatusTimestamp';
 
         renderComponent({
           element: privacyContent,
           Component: () => (
-            <For each={rows}>{(row) => (
-              <Row clickable={row.clickable}>
-                <Row.Title>{row.title}</Row.Title>
-                <Row.Subtitle>{rowsByKeys[row.key][0]()}</Row.Subtitle>
-              </Row>
-            )}</For>
+            <Row clickable={() => tab.slider.createTab(hotReloadGuard.tabs.AppPrivacyLastSeenTab).open()}>
+              <Row.Title>{i18n('LastSeenTitle')}</Row.Title>
+              <Row.Subtitle>{lastSeenSubtitle()}</Row.Subtitle>
+            </Row>
           ),
           middleware: tab.middlewareHelper.get()
         });
 
-        const updatePrivacyRow = (key: RowKey) => {
-          const subtitleSignal = rowsByKeys[key];
-          if(!subtitleSignal) {
-            return;
-          }
-
+        const updateLastSeenRow = () => {
           const map: {[key in PrivacyType]: LangPackKey} = {
             [PrivacyType.Everybody]: 'PrivacySettingsController.Everbody',
             [PrivacyType.Contacts]: 'PrivacySettingsController.MyContacts',
             [PrivacyType.Nobody]: 'PrivacySettingsController.Nobody'
           };
 
-          const getLangKeyForMessagesPrivacy = (globalPrivacy: GlobalPrivacySettings.globalPrivacySettings): LangPackKey => {
-            if(!rootScope.premium) return map[PrivacyType.Everybody];
-
-            if(+globalPrivacy.noncontact_peers_paid_stars) return 'PrivacySettingsController.Paid';
-
-            if(globalPrivacy.pFlags.new_noncontact_peers_require_premium) return 'Privacy.ContactsAndPremium';
-
-            return map[PrivacyType.Everybody];
-          };
-
-          if(!key.startsWith('inputPrivacy')) {
-            p.globalPrivacy.then((globalPrivacy) => {
-              const langKey = getLangKeyForMessagesPrivacy(globalPrivacy);
-              subtitleSignal[1](i18n(langKey));
-            });
-            return;
-          }
-
-          tab.managers.appPrivacyManager.getPrivacy(key as InputPrivacyKey['_']).then((rules) => {
+          tab.managers.appPrivacyManager.getPrivacy(key).then((rules) => {
             const details = getPrivacyRulesDetails(rules);
-            let langKey = map[details.type];
-            if(details.type === PrivacyType.Nobody && details.allowMiniApps) {
-              langKey = 'PrivacyMiniApps';
-            } else if(details.type === PrivacyType.Everybody && details.disallowMiniApps) {
-              langKey = 'PrivacyNoMiniApps';
-            } else if(details.type === PrivacyType.Contacts && details.allowMiniApps) {
-              langKey = 'PrivacyContactsAndMiniApps';
-            }
             const disallowLength = details.disallowPeers.users.length + details.disallowPeers.chats.length;
             const allowLength = details.allowPeers.users.length + details.allowPeers.chats.length;
 
-            const subtitle: JSX.Element[] = [i18n(langKey)];
+            const subtitle: JSX.Element[] = [i18n(map[details.type])];
             if(disallowLength || allowLength) {
               // * signed counts read left to right in any language, "(-2, +3)", not "(2-, 3+)"
               const counts = `(${[-disallowLength, allowLength ? '+' + allowLength : 0].filter(Boolean).join(', ')})`;
               subtitle.push(' ', <span dir="ltr">{counts}</span>);
             }
-            subtitleSignal[1](subtitle);
+            setLastSeenSubtitle(subtitle);
           });
         };
 
-        for(const key in rowsByKeys) {
-          updatePrivacyRow(key as keyof typeof rowsByKeys);
-        }
+        updateLastSeenRow();
 
         tab.listenerSetter.add(rootScope)('privacy_update', (update) => {
-          updatePrivacyRow(convertKeyToInputKey(update.key._) as any);
+          if(convertKeyToInputKey(update.key._) === key) {
+            updateLastSeenRow();
+          }
         });
       }
 
@@ -609,7 +398,6 @@ const PrivacyAndSecurity: Component = () => {
       />
       <Section
         name="PrivacyTitle"
-        caption={privacyCaption()}
         contentProps={{ref: (el) => privacyContent = el, class: 'privacy-navigation-container'}}
       />
       <Section
@@ -624,24 +412,6 @@ const PrivacyAndSecurity: Component = () => {
         classList={{hide: sensitiveHidden()}}
         contentProps={{ref: (el) => sensitiveContent = el}}
       />
-      <Section name="PrivacyPayments" caption="PrivacyPaymentsClearInfo">
-        <Button
-          ref={clearButton}
-          class="btn-primary btn-transparent"
-          icon="delete"
-          text="PrivacyPaymentsClear"
-          onClick={onClearClick}
-        />
-      </Section>
-      <Section name="FilterChats">
-        <Button
-          ref={deleteButton}
-          class="btn-primary btn-transparent"
-          icon="delete"
-          text="PrivacyDeleteCloudDrafts"
-          onClick={onDeleteClick}
-        />
-      </Section>
     </>
   );
 };

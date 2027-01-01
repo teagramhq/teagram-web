@@ -3,7 +3,6 @@ import Button from '@components/buttonTsx';
 import confirmationPopup from '@components/confirmationPopup';
 import MediaHeader from '@components/mediaHeader';
 import {PeerTitleTsx} from '@components/peerTitleTsx';
-import Row from '@components/rowTsx';
 import Section from '@components/section';
 import SessionInfoRow from '@components/sidebarLeft/tabs/sessionInfoRow';
 import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
@@ -33,10 +32,6 @@ export default function ConnectedBotSessionTab() {
 
     setConnectedBot(bot);
   });
-
-  const openAutomation = () => {
-    tab.slider.createTab(hotReloadGuard.tabs.AppChatAutomationTab).open({connectedBot: connectedBot()});
-  };
 
   const terminate = async() => {
     try {
@@ -101,17 +96,6 @@ export default function ConnectedBotSessionTab() {
           label={i18n('ChatAutomation.SessionLocation')}
           value={connectedBot().location}
         />
-      </Section>
-
-      <Section>
-        <Row
-          class={styles.manageRow}
-          clickable={openAutomation}
-          role="button"
-          tabIndex={0}
-        >
-          <Row.Title>{i18n('ChatAutomation.ManageAutomation')}</Row.Title>
-        </Row>
       </Section>
 
       <Section>

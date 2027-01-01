@@ -11,7 +11,6 @@ import {defineStories, PopupStory} from '../registry';
 
 import {
   EMBEDDED_PAGE_URL,
-  checkedGiftCode,
   passwordState,
   selfUser,
   stickerDocument,
@@ -449,18 +448,6 @@ defineStories('Composer & bots', [
 ]);
 
 defineStories('Boosts & invites', [
-  {
-    id: 'giftLink',
-    fixtureOnly: true,
-    title: 'Gift code link',
-    managers: {
-      appPaymentsManager: {checkGiftCode: () => checkedGiftCode}
-    },
-    open: async(ctx) => {
-      const {default: showGiftLinkPopup} = await import('@components/popups/giftLink');
-      showGiftLinkPopup('sandbox-gift-code');
-    }
-  },
   {
     id: 'chooseStory',
     title: 'Choose a story for an album',

@@ -53,7 +53,10 @@ export async function isCurrentAccountGuest(authorizedUserId?: PeerId) {
     sessionStorage.get('guestCredentials', false),
     authorizedUserId === undefined ? AccountController.get(accountNumber) : Promise.resolve({userId: authorizedUserId})
   ]);
-  if(getCurrentAccount() !== accountNumber) return false;
+  // * an answer about an account the tab has left is no answer: "not a guest" would drop the sign-out warning
+  if(getCurrentAccount() !== accountNumber) {
+    throw Object.assign(new Error('The account changed while checking for a guest'), {type: 'GUEST_CONTEXT_CHANGED'});
+  }
   const record = chooseGuestCredentialRecord(getGuestCredentialRecords(storedRecords), {
     ...identity,
     accountNumber,

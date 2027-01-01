@@ -9,11 +9,17 @@ const mocks = vi.hoisted(() => {
   vi.stubGlobal('fetch', () => new Promise(() => {}));
   return {
     menu: [] as any[],
+    rowMenus: [] as any[],
     showSendGiftPopup: vi.fn(),
     showBirthdayPopup: vi.fn()
   };
 });
 
+vi.mock('@stores/appSettings', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@stores/appSettings')>(),
+  useAppSettings: () => [{translations: {showInMenu: true, doNotTranslate: [] as string[], peers: {}, enabledPeers: {}}}]
+}));
+vi.mock('@lib/tinyld/detect', () => ({default: async() => 'fr'}));
 vi.mock('@environment/callSupport', () => ({default: true}));
 vi.mock('@environment/groupCallSupport', () => ({default: true}));
 vi.mock('@environment/liveStreamSupport', () => ({IS_LIVE_STREAM_SUPPORTED: true}));
@@ -34,13 +40,17 @@ vi.mock('@lib/solidjs/hotReloadGuard', async() => {
       wrapEmojiText: (text: string) => text,
       appImManager: {},
       toastNew: (): void => undefined,
+      wrapRichText: (text: string) => text,
       showSendGiftPopup: mocks.showSendGiftPopup,
       showBirthdayPopup: mocks.showBirthdayPopup
     })
   };
 });
 vi.mock('@components/rowTsx', () => {
-  const Row: any = (props: any) => <div class="row" onClick={() => typeof(props.clickable) === 'function' && props.clickable()}>{props.children}</div>;
+  const Row: any = (props: any) => {
+    if(props.contextMenu) mocks.rowMenus.push(props.contextMenu);
+    return <div class="row" onClick={() => typeof(props.clickable) === 'function' && props.clickable()}>{props.children}</div>;
+  };
   Row.Title = (props: any) => <div class="row-title">{props.children}</div>;
   Row.Subtitle = (props: any) => <div>{props.children}</div>;
   Row.Icon = (): null => null;
@@ -48,6 +58,7 @@ vi.mock('@components/rowTsx', () => {
 });
 
 import PeerProfile from '@components/peerProfile';
+import {setAppStateSilent} from '@stores/appState';
 import rootScope from '@lib/rootScope';
 import {reconcilePeer} from '@stores/peers';
 
@@ -60,6 +71,7 @@ PeerProfile.MainSection = () => (
   <>
     <PeerProfile.Actions />
     <PeerProfile.Birthday />
+    <PeerProfile.Bio />
   </>
 );
 
@@ -69,6 +81,7 @@ describe('a profile', () => {
 
   beforeEach(() => {
     mocks.menu = [];
+    mocks.rowMenus = [];
     mocks.showSendGiftPopup.mockClear();
     mocks.showBirthdayPopup.mockClear();
     root = document.createElement('div');
@@ -116,6 +129,21 @@ describe('a profile', () => {
     expect(shown).not.toContain('ReportChat');
   });
 
+  it('of a person whose last seen is hidden from me shows the status and no way to see the time', async() => {
+    const userId = 5 as UserId;
+    // * the header the status stands in is left out of this file's profile, so it is drawn by itself
+    const mainSection = PeerProfile.MainSection;
+    PeerProfile.MainSection = () => <PeerProfile.SubtitleStatus />;
+    await show(userId.toPeerId(false), {
+      _: 'user', id: userId, first_name: 'Ada', pFlags: {}, status: {_: 'userStatusRecently', pFlags: {by_me: true}}
+    }, {_: 'userFull', id: userId, pFlags: {}});
+    PeerProfile.MainSection = mainSection;
+
+    expect(root.querySelector('.profile-subtitle-text')).not.toBeNull();
+    expect(root.querySelector('.show-when')).toBeNull();
+    expect(root.textContent).not.toContain('StatusHiddenShow');
+  });
+
   it('of a channel with a live stream offers no gift, report, stream or video chat', async() => {
     const chatId = 7 as ChatId;
     await show(chatId.toPeerId(true), {
@@ -128,6 +156,35 @@ describe('a profile', () => {
     for(const entry of ['Chat.Menu.SendGift', 'ReportChat', 'PeerInfo.Action.LiveStream', 'PeerInfo.Action.VoiceChat']) {
       expect(shown).not.toContain(entry);
     }
+  });
+
+  it.each([
+    ['neither a policy URL nor a /privacy command', {}, false],
+    ['a policy URL', {privacy_policy_url: 'https://example.com/policy'}, true],
+    ['a /privacy command', {commands: [{_: 'botCommand', command: 'privacy', description: 'Policy'}]}, true]
+  ])('of a bot with %s shows the Privacy Policy row only if there is a policy', async(_, botInfo, shown) => {
+    const userId = 9 as UserId;
+    const mainSection = PeerProfile.MainSection;
+    PeerProfile.MainSection = () => <PeerProfile.BotPrivacyPolicy />;
+    await show(userId.toPeerId(false), {_: 'user', id: userId, first_name: 'Robo', pFlags: {bot: true}}, {
+      _: 'userFull', id: userId, pFlags: {}, bot_info: {_: 'botInfo', pFlags: {}, ...botInfo}
+    });
+    PeerProfile.MainSection = mainSection;
+
+    expect(root.textContent.includes('BotPrivacyPolicy')).toBe(shown);
+  });
+
+  it.each([
+    ['off', {}, false],
+    ['on', {translations_manual_enabled: 'enabled'}, true],
+    ['on for a frozen account', {translations_manual_enabled: 'enabled', freeze_since_date: 1}, false]
+  ])('offers to translate a bio only while translation is on: %s', async(_, appConfig, offered) => {
+    setAppStateSilent('appConfig', appConfig as any);
+    const userId = 5 as UserId;
+    await show(userId.toPeerId(false), {_: 'user', id: userId, first_name: 'Ada', pFlags: {}}, {_: 'userFull', id: userId, about: 'Bonjour tout le monde', pFlags: {}});
+
+    const translate = mocks.rowMenus.flatMap((menu) => menu.buttons).find((button: any) => button.text === 'TranslateMessage');
+    expect(!!await translate.verify()).toBe(offered);
   });
 
   it.each([

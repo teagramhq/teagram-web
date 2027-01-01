@@ -1,4 +1,4 @@
-import {Component, createResource, onMount, Show} from 'solid-js';
+import {Component, onMount, Show} from 'solid-js';
 import assumeType from '@helpers/assumeType';
 import createContextMenu from '@helpers/dom/createContextMenu';
 import positionElementByIndex from '@helpers/dom/positionElementByIndex';
@@ -15,7 +15,6 @@ import Row from '@components/rowTsx';
 import Section, {appendSectionContent} from '@components/section';
 import {renderComponent} from '@helpers/solid/renderComponent';
 import wrapStickerSetThumb from '@components/wrappers/stickerSetThumb';
-import ReactionStickerPreview from '@components/reactionStickerPreview';
 import {useAppSettings} from '@stores/appSettings';
 import {getStickerSetInputById} from '@lib/appManagers/utils/stickers/getStickerSetInput';
 import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
@@ -31,13 +30,6 @@ const StickersAndEmoji: Component = () => {
   const [tab] = useSuperTab();
   const [appSettings, setAppSettings] = useAppSettings();
   const promiseCollector = usePromiseCollector();
-  const [quickReactionDoc, {refetch: refetchQuickReaction}] = createResource(async() => {
-    const reaction = await tab.managers.appReactionsManager.getQuickReaction();
-    return reaction._ === 'availableReaction' ?
-      reaction.static_icon :
-      tab.managers.appEmojiManager.getCustomEmojiDocument(reaction.document_id);
-  });
-
   onMount(() => {
     tab.container.classList.add('stickers-emoji-container');
 
@@ -61,13 +53,6 @@ const StickersAndEmoji: Component = () => {
 
       const section = unwrapSolidElement(
         <Section caption="LoopAnimatedStickersInfo">
-          <Row
-            havePadding
-            clickable={() => tab.slider.createTab(hotReloadGuard.tabs.AppQuickReactionTab).open()}
-          >
-            <Row.Title>{i18n('DoubleTapSetting')}</Row.Title>
-            <ReactionStickerPreview sticker={quickReactionDoc()} />
-          </Row>
           <Row ref={suggestStickersRow} clickable>
             <Row.Icon icon="lamp_filled" />
             <Row.Title
@@ -107,10 +92,6 @@ const StickersAndEmoji: Component = () => {
         listenTo: suggestStickersRow,
         middleware: tab.middlewareHelper.get(),
         listenForClick: true
-      });
-
-      tab.listenerSetter.add(rootScope)('quick_reaction', () => {
-        refetchQuickReaction();
       });
 
       tab.scrollable.append(section);

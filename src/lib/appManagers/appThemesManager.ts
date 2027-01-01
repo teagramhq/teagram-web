@@ -1,5 +1,5 @@
 import assumeType from '@helpers/assumeType';
-import {AccountThemes, AccountWallPapers, InputWallPaper, WallPaper} from '@layer';
+import {AccountThemes, InputWallPaper, WallPaper} from '@layer';
 import {AppManager} from '@appManagers/manager';
 
 type WallPaperId = WallPaper['id'];
@@ -114,17 +114,6 @@ export default class AppThemesManager extends AppManager {
         await this.appStateManager.pushToState('accountThemes', accountThemes);
         return accountThemes.themes;
       }
-    });
-  }
-
-  public getWallPapers() {
-    return this.apiManager.invokeApiHashable({method: 'account.getWallPapers'}).then((accountWallpapers) => {
-      const wallPapers = (accountWallpapers as AccountWallPapers.accountWallPapers).wallpapers;
-      wallPapers.forEach((wallPaper, idx, arr) => {
-        arr[idx] = this.saveWallPaper(wallPaper);
-      });
-
-      return wallPapers;
     });
   }
 }

@@ -987,26 +987,19 @@ export class AppSidebarLeft extends SidebarSlider {
       separator: App.isMainDomain,
       verify: () => App.isMainDomain
     }, {
-      icon: 'help',
-      text: 'TelegramFeatures',
-      onClick: () => {
-        const url = I18n.format('TelegramFeaturesUrl', true);
-        appImManager.openUrl(url);
-      },
-      separator: !App.isMainDomain
-    }, {
       icon: 'bug',
       text: 'ReportBug',
       onClick: () => {
         const a = document.createElement('a');
         setBlankToAnchor(a);
-        a.href = 'https://bugs.telegram.org/?tag_ids=40&sort=time';
+        a.href = 'https://github.com/teagramhq/teagram-web/issues';
         document.body.append(a);
         a.click();
         setTimeout(() => {
           a.remove();
         }, 0);
-      }
+      },
+      separator: !App.isMainDomain
     }, {
       icon: 'plusround',
       text: 'PWA.Install',

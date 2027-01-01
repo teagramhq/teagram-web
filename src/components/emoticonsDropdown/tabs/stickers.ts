@@ -6,17 +6,11 @@ import {Document, MessagesAllStickers, StickerSet} from '@layer';
 import {MyDocument} from '@appManagers/appDocsManager';
 import {ReadingManagers} from '@lib/managers';
 import wrapEmojiText from '@lib/richTextProcessor/wrapEmojiText';
-import rootScope, {BroadcastEvents} from '@lib/rootScope';
+import rootScope from '@lib/rootScope';
 import {putPreloader} from '@components/putPreloader';
 import showStickersPopup from '@components/popups/stickers';
-import findAndSplice from '@helpers/array/findAndSplice';
-import {attachClickEvent, simulateClickEvent} from '@helpers/dom/clickEvent';
-import noop from '@helpers/noop';
-import ButtonIcon from '@components/buttonIcon';
-import confirmationPopup from '@components/confirmationPopup';
+import {simulateClickEvent} from '@helpers/dom/clickEvent';
 import VisibilityIntersector, {OnVisibilityChangeItem} from '@components/visibilityIntersector';
-import findUpAsChild from '@helpers/dom/findUpAsChild';
-import forEachReverse from '@helpers/array/forEachReverse';
 import apiManagerProxy from '@lib/apiManagerProxy';
 import getStickerEffectThumb from '@appManagers/utils/stickers/getStickerEffectThumb';
 import StickersTabCategory, {EmoticonsTabStyles} from '@components/emoticonsDropdown/category';
@@ -34,7 +28,6 @@ import {
 } from '@components/emoticonsDropdown/groupSetSection';
 import Icon from '@components/icon';
 import {getStickerSetInputById} from '@lib/appManagers/utils/stickers/getStickerSetInput';
-import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
 type StickersTabItem = {element: HTMLElement, document: Document.document};
 export default class StickersTab extends EmoticonsTabC<StickersTabCategory<StickersTabItem>, Document.document[]> {
@@ -102,11 +95,6 @@ export default class StickersTab extends EmoticonsTabC<StickersTabCategory<Stick
 
     this.container.classList.add('stickers-padding');
     this.content.id = 'content-stickers';
-  }
-
-  private setFavedLimit(limit: number) {
-    const category = this.categories['faved'];
-    category.limit = limit;
   }
 
   private initGroupSet() {
@@ -281,74 +269,7 @@ export default class StickersTab extends EmoticonsTabC<StickersTabCategory<Stick
 
     const preloader = putPreloader(this.content, true);
 
-    const onCategoryStickers = (category: StickersTabCategory<StickersTabItem>, stickers: MyDocument[]) => {
-      // if(category.id === 'faved' && category.limit && category.limit < stickers.length) {
-      //   category.limit = stickers.length;
-      // }
-
-      if(category.limit) {
-        stickers = stickers.slice(0, category.limit);
-      }
-
-      const ids = new Set(stickers.map((doc) => doc.id));
-      forEachReverse(category.items, (item) => {
-        if(!ids.has(item.document.id)) {
-          this.deleteSticker(category, item.document, true);
-        }
-      });
-
-      this.toggleLocalCategory(category, !!stickers.length);
-      forEachReverse(stickers, (doc, idx) => {
-        this.unshiftSticker(category, doc, true, idx);
-      });
-      this.spliceExceed(category);
-      category.elements.container.classList.remove('hide');
-    };
-
-    const favedCategory = this.createLocalCategory({
-      id: 'faved',
-      title: 'FavoriteStickers',
-      icon: 'savedmessages',
-      styles: EmoticonsTabStyles.Stickers
-    });
-    // favedCategory.elements.menuTab.classList.add('active');
-
-    const recentCategory = this.createLocalCategory({
-      id: 'recent',
-      title: 'Stickers.Recent',
-      icon: 'recent',
-      styles: EmoticonsTabStyles.Stickers
-    });
-    recentCategory.limit = 20;
-
-    const clearButton = ButtonIcon('close', {noRipple: true});
-    recentCategory.elements.title.append(clearButton);
-    attachClickEvent(clearButton, () => {
-      const managers = bindManagersToSession(this.managers);
-      confirmationPopup({
-        titleLangKey: 'ClearRecentStickersAlertTitle',
-        descriptionLangKey: 'ClearRecentStickersAlertMessage',
-        button: {
-          langKey: 'Clear'
-        }
-      }).then(() => {
-        managers.appStickersManager.clearRecentStickers();
-      }, noop);
-    });
-
     const promises = [
-      Promise.all([
-        this.managers.apiManager.getLimit('favedStickers'),
-        this.managers.appStickersManager.getFavedStickersStickers()
-      ]).then(([limit, stickers]) => {
-        this.setFavedLimit(limit);
-        onCategoryStickers(favedCategory, stickers);
-      }),
-
-      this.managers.appStickersManager.getRecentStickersStickers().then((stickers) => {
-        onCategoryStickers(recentCategory, stickers);
-      }),
-
       this.managers.appStickersManager.getAllStickers().then((res) => {
         for(const set of (res as MessagesAllStickers.messagesAllStickers).sets) {
           StickersTab.renderStickerSet(this, this.stickerRenderer, set, false);
@@ -364,9 +285,10 @@ export default class StickersTab extends EmoticonsTabC<StickersTabCategory<Stick
       this.mounted = true;
       this.setTyping();
 
-      const favedCategory = this.categories['faved'];
-      const recentCategory = this.categories['recent'];
-      this.menuOnClickResult.setActive(favedCategory.items.length ? favedCategory : recentCategory);
+      const firstCategory = this.categoriesMap.get(this.categoriesContainer.firstElementChild as HTMLElement);
+      if(firstCategory) {
+        this.menuOnClickResult.setActive(firstCategory);
+      }
 
       this.repositionGroupSet();
 
@@ -383,26 +305,6 @@ export default class StickersTab extends EmoticonsTabC<StickersTabCategory<Stick
 
     this.stickerRenderer = this.createStickerRenderer();
     this.initGroupSet();
-
-    const onStickerUpdated = ({type, document, faved}: BroadcastEvents['sticker_updated']) => {
-      const category = this.categories[type === 'faved' ? 'faved' : 'recent'];
-      if(category) {
-        if(faved) {
-          this.unshiftSticker(category, document);
-        } else {
-          this.deleteSticker(category, document);
-        }
-      }
-    };
-
-    const onStickerUpdatedPostponed = this.postponedEvent(onStickerUpdated);
-    this.listenerSetter.add(rootScope)('sticker_updated', (data) => {
-      // using a sticker reshuffles the recent row, which must not happen under the cursor —
-      // that waits for the panel to hide; faving and removing are the user's own doing right
-      // there in the panel, so they land at once
-      const postpone = data.type === 'recent' && data.faved;
-      (postpone ? onStickerUpdatedPostponed : onStickerUpdated)(data);
-    });
 
     this.listenerSetter.add(rootScope)('stickers_deleted', ({id}) => {
       const category = this.categories[id];
@@ -434,36 +336,9 @@ export default class StickersTab extends EmoticonsTabC<StickersTabCategory<Stick
       });
     }));
 
-    const onStickersUpdated = ({type, stickers}: BroadcastEvents['stickers_updated']) => {
-      const category = this.categories[type === 'faved' ? 'faved' : 'recent'];
-      if(category) {
-        onCategoryStickers(category, stickers);
-      }
-    };
-
-    const onStickersUpdatedPostponed = this.postponedEvent(onStickersUpdated);
-    this.listenerSetter.add(rootScope)('stickers_updated', (data) => {
-      const category = this.categories[data.type === 'faved' ? 'faved' : 'recent'];
-      const {limit} = category || {};
-      const length = limit ? Math.min(limit, data.stickers.length) : data.stickers.length;
-      // a list that got shorter means something was taken out of it — clearing the recent
-      // stickers, un-faving one — and the user has to see that happen; a list of the same
-      // length is the reorder that follows using a sticker, which waits for the panel to hide
-      const shrunk = category && length < category.items.length;
-      (shrunk ? onStickersUpdated : onStickersUpdatedPostponed)(data);
-    });
-
-    this.listenerSetter.add(rootScope)('app_config', () => {
-      this.managers.apiManager.getLimit('favedStickers').then((limit) => {
-        this.setFavedLimit(limit);
-      });
-    });
-
     this.listenerSetter.add(mediaSizes)('resize', this.resizeCategories);
 
-    this.attachHelpers({
-      verifyRecent: (target) => !!findUpAsChild(target, this.categories['recent'].elements.items)
-    });
+    this.attachHelpers();
 
     this.init = null;
   }
@@ -480,52 +355,6 @@ export default class StickersTab extends EmoticonsTabC<StickersTabCategory<Stick
   private clearCategoryItems(category: StickersTabCategory<StickersTabItem>, noUnmount?: boolean) {
     if(!noUnmount) category.elements.items.replaceChildren();
     category.items.splice(0, Infinity).forEach(({element}) => this.stickerRenderer.unobserveAnimated(element));
-  }
-
-  public deleteSticker(category: StickersTabCategory<StickersTabItem>, doc: MyDocument, batch?: boolean) {
-    const item = findAndSplice(category.items, (item) => item.document.id === doc.id);
-    if(item) {
-      item.element.remove();
-      this.stickerRenderer.unobserveAnimated(item.element);
-
-      if(!batch) {
-        this.onLocalCategoryUpdate(category);
-      }
-    }
-  }
-
-  public unshiftSticker(category: StickersTabCategory<StickersTabItem>, doc: MyDocument, batch?: boolean, idx?: number) {
-    if(idx !== undefined) {
-      const i = category.items[idx];
-      if(i && i.document.id === doc.id) {
-        return;
-      }
-    }
-
-    let item = findAndSplice(category.items, (item) => item.document.id === doc.id);
-    if(!item) {
-      item = {
-        element: this.stickerRenderer.renderSticker(doc, undefined, undefined, category.middlewareHelper.get()),
-        document: doc
-      };
-    }
-
-    category.items.unshift(item);
-    category.elements.items.prepend(item.element);
-    // the DOM move blanks a transferred placeholder canvas - re-present
-    lottieLoader.nudgePresentWithin(item.element);
-
-    if(!batch) {
-      this.spliceExceed(category);
-    }
-  }
-
-  public unshiftRecentSticker(doc: MyDocument) {
-    this.managers.appStickersManager.saveRecentSticker(doc.id);
-  }
-
-  public deleteRecentSticker(doc: MyDocument) {
-    this.managers.appStickersManager.saveRecentSticker(doc.id, true);
   }
 
   public setTyping = (cancel = false) => {

@@ -552,7 +552,7 @@ export default class ChatTopbar {
         });
       },
       verify: async() => {
-        if(!this.chat.peerTranslation.areTranslationsAvailable()) {
+        if(!this.chat.peerTranslation.canTranslate()) {
           return false;
         }
 
@@ -1277,6 +1277,11 @@ export default class ChatTopbar {
     oldMiddlewareHelper?.destroy();
     const middlewareHelper = this.titleMiddlewareHelper = getMiddleware();
     const middleware = middlewareHelper.get();
+    // * the title is painted once the rest of the chat is ready, and an edit of the peer that comes
+    // * before then finds no element to repaint (see @components/peerTitle)
+    const editListener = new ListenerSetter();
+    let isEdited = false;
+    middleware.onDestroy(() => editListener.removeAll());
     if(this.chat.type === ChatType.Pinned) {
       if(count === undefined) titleEl = i18n('Loading');
       else titleEl = i18n('PinnedMessagesCount', [count]);
@@ -1327,6 +1332,9 @@ export default class ChatTopbar {
       titleEl = el.element;
     } else if(this.chat.type === ChatType.Chat || this.chat.type === ChatType.Saved || this.chat.type === ChatType.Static || this.chat.type === ChatType.Logs) {
       const usePeerId = monoforumThreadId || (this.chat.type === ChatType.Saved ? threadId : peerId);
+      editListener.add(rootScope)('peer_title_edit', (edit) => {
+        isEdited ||= edit.peerId === usePeerId;
+      });
 
       [titleEl/* , icons */] = await Promise.all([
         wrapPeerTitle({
@@ -1358,6 +1366,11 @@ export default class ChatTopbar {
       // if(icons) {
       //   this.title.append(...icons);
       // }
+
+      editListener.removeAll();
+      if(isEdited) {
+        this.setTitle(count);
+      }
     };
   }
 

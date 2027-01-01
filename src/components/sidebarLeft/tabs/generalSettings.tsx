@@ -23,7 +23,6 @@ import {joinDeepPath} from '@helpers/object/setDeepProperty';
 import eachMinute from '@helpers/eachMinute';
 import fastSmoothScroll from '@helpers/fastSmoothScroll';
 import ChatThemesPicker from '@components/chatThemesPicker';
-import ChatBackgroundStore from '@lib/chatBackgroundStore';
 import appDownloadManager from '@lib/appDownloadManager';
 import {getServerSelectionAction} from '@config/serverSelection';
 import {toastNew} from '@components/toast';
@@ -48,9 +47,6 @@ const SettingsSection = () => {
 
   onMount(() => {
     onUpdate();
-    // Warm the Chat Wallpaper picker (one tap away via the row below) so it opens instantly
-    // instead of fetching the list + downloading thumbnails only once it's already on screen.
-    ChatBackgroundStore.preloadWallPapers(rootScope.managers, appDownloadManager);
   });
   subscribeOn(rootScope)('settings_updated', onUpdate);
 

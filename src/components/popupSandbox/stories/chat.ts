@@ -21,22 +21,6 @@ const reportOptions = {
 
 defineStories('Chat & moderation', [
   {
-    id: 'toggleReadDate/lastSeen',
-    title: 'Show last seen — premium upsell',
-    open: async(ctx) => {
-      const {default: showToggleReadDatePopup} = await import('@components/popups/toggleReadDate');
-      showToggleReadDatePopup(ctx.peer('private'), 'lastSeen');
-    }
-  },
-  {
-    id: 'toggleReadDate/readTime',
-    title: 'Show read time — premium upsell',
-    open: async(ctx) => {
-      const {default: showToggleReadDatePopup} = await import('@components/popups/toggleReadDate');
-      showToggleReadDatePopup(ctx.peer('private'), 'readTime');
-    }
-  },
-  {
     id: 'reactedList',
     title: 'Who reacted',
     managers: {

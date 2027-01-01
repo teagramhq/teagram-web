@@ -223,13 +223,12 @@ describe('the attach menu around the lazy rich editor', () => {
   });
 
   test('drops a choice for another entry chosen while the editor loads', async() => {
-    const {input, chat} = mountComposer();
-    const giftPremium = vi.fn();
-    Object.assign(chat, {appImManager: {giftPremium}});
+    const {input} = mountComposer();
+    const onAttachClick = vi.spyOn(input as any, 'onAttachClick').mockImplementation(() => {});
     const {location} = await openAttachMenu(input);
     simulateClick(location);
-    (input as any).attachMenuButtons.find((button: {richMessageAction: string}) => button.richMessageAction === 'giftPremium').onClick();
-    expect(giftPremium).toHaveBeenCalledWith(42);
+    (input as any).attachMenuButtons.find((button: {richMessageAction: string}) => button.richMessageAction === 'document').onClick();
+    expect(onAttachClick).toHaveBeenCalledWith(true);
 
     await editorSettled(input);
     expect(showRichMessageLocationPicker).not.toHaveBeenCalled();

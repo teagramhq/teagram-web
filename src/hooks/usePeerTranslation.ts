@@ -3,10 +3,8 @@ import {createEffect, createMemo} from 'solid-js';
 import usePeerLanguage from '@stores/peerLanguage';
 import useDynamicCachedValue from '@helpers/solid/useDynamicCachedValue';
 import I18n from '@lib/langPack';
-import usePremium from '@stores/premium';
 import {useAppSettings} from '@stores/appSettings';
 import {usePeer} from '@stores/peers';
-import {Chat} from '@layer';
 import {useAppState} from '@stores/appState';
 
 function _usePeerTranslation(peerId: PeerId) {
@@ -16,31 +14,14 @@ function _usePeerTranslation(peerId: PeerId) {
   const fullPeer = useFullPeer(peerId);
   const peer = usePeer(() => peerId);
   const peerLanguage = usePeerLanguage(() => peerId, true);
-  const isPremium = usePremium();
 
-  const areTranslationsAvailable = (manual?: boolean) => {
+  /** Whether the server translates a chat's messages as they come. */
+  const canTranslate = () => {
     if(appState.appConfig.freeze_since_date) {
       return false;
     }
 
-    const appConfig = appState?.appConfig;
-    if((manual ? appConfig?.translations_manual_enabled : appConfig?.translations_auto_enabled) !== 'enabled') {
-      return false;
-    }
-
-    return true;
-  };
-
-  const canTranslate = (manual?: boolean) => {
-    if(!areTranslationsAvailable(manual)) {
-      return false;
-    }
-
-    if(manual) {
-      return true;
-    }
-
-    return isPremium() || (!!peer() && !!(peer() as Chat.channel).pFlags.autotranslation);
+    return appState.appConfig?.translations_auto_enabled === 'enabled';
   };
 
   const shouldShow = createMemo<boolean | undefined>(() => {
@@ -66,8 +47,7 @@ function _usePeerTranslation(peerId: PeerId) {
     enabled: createMemo(() => !!(canTranslate() && appSettings.translations.enabled && appSettings.translations.enabledPeers[peerId]) && shouldShow()),
     toggle: (enabled: boolean) => setAppSettings('translations', 'enabledPeers', peerId, enabled ? true : undefined),
     shouldShow,
-    canTranslate,
-    areTranslationsAvailable
+    canTranslate
   } as const;
 
   createEffect(() => {

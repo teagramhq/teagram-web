@@ -23,6 +23,7 @@ import type {
   NotificationBuildTaskPayload
 } from '@lib/apiManagerProxy';
 import type {MyTopPeer} from '@appManagers/appUsersManager';
+import createSerializedQueue, {type SerializedQueue} from '@helpers/createSerializedQueue';
 
 /** what a notification's builder provides — the routing fields are filled in by the router */
 type NotificationBuildPayload =
@@ -36,7 +37,11 @@ type MyInputNotifyPeer =
   InputNotifyPeer.inputNotifyUsers['_'] |
   InputNotifyPeer.inputNotifyChats['_'] |
   InputNotifyPeer.inputNotifyBroadcasts['_'];
+/** The names this client's sounds are read under: they are written as `sound` and `stories_sound` */
+type ReadSounds = Pick<PeerNotifySettings.peerNotifySettings, 'other_sound' | 'stories_other_sound'>;
+
 export class AppNotificationsManager extends AppManager {
+  private notifyEditQueues: Map<string, SerializedQueue>;
   private peerSettings = {
     notifyPeer: {} as {[peerId: string]: ImSadAboutIt},
     notifyCommunity: {} as {[communityId: string]: ImSadAboutIt},
@@ -143,11 +148,15 @@ export class AppNotificationsManager extends AppManager {
       _: convertInputKeyToKey(peer._)
     };
 
+    const {other_sound, stories_other_sound} = settings as InputPeerNotifySettings & ReadSounds;
     this.apiUpdatesManager.processLocalUpdate({
       _: 'updateNotifySettings',
       peer: notifyPeer,
       notify_settings: {
         ...settings,
+        // * kept as it would be read back: the next edit takes the sound from here
+        other_sound: settings.sound ?? other_sound,
+        stories_other_sound: settings.stories_sound ?? stories_other_sound,
         _: 'peerNotifySettings'
       }
     });
@@ -156,24 +165,43 @@ export class AppNotificationsManager extends AppManager {
   public updateNotifySettings(peer: InputNotifyPeer, settings: InputPeerNotifySettings) {
     // this.savePeerSettings(peerId, settings);
 
-    /* const inputSettings: InputPeerNotifySettings = copy(settings) as any;
-    inputSettings._ = 'inputPeerNotifySettings'; */
+    // * sounds are read per platform and written as one, this client's being the `other` one (as in tdesktop):
+    // * settings copied from what was read keep theirs, which the server would otherwise reset
+    const {other_sound, stories_other_sound} = settings as InputPeerNotifySettings & ReadSounds;
+    const inputSettings: InputPeerNotifySettings = {
+      ...settings,
+      sound: settings.sound ?? other_sound,
+      stories_sound: settings.stories_sound ?? stories_other_sound
+    };
 
     return this.apiManager.invokeApi('account.updateNotifySettings', {
       peer,
-      settings
+      settings: inputSettings
     }).then(() => {
-      this.generateLocalNotifySettingsUpdate(peer, settings);
+      this.generateLocalNotifySettingsUpdate(peer, inputSettings);
     });
   }
 
   /**
    * Changes some of a peer's, a topic's or a Community's own settings. `account.updateNotifySettings`
    * replaces every field, so the rest travel along — its own, never the global ones it inherits.
-   * An `undefined` value drops the field
+   * An `undefined` value drops the field. The edits of one peer go one at a time: each starts from what the
+   * one before it saved, so two that overlap do not write each other's fields back
    */
-  public async editNotifySettings(
+  public editNotifySettings(
     peer: InputNotifyPeer.inputNotifyPeer | InputNotifyPeer.inputNotifyForumTopic | InputNotifyPeer.inputNotifyCommunity,
+    edit: Partial<Omit<InputPeerNotifySettings, '_'>>,
+    local?: boolean
+  ) {
+    const key = JSON.stringify(peer);
+    const queues = this.notifyEditQueues ??= new Map();
+    let queue = queues.get(key);
+    if(!queue) queues.set(key, queue = createSerializedQueue());
+    return queue.enqueue(() => this.applyNotifyEdit(peer, edit, local));
+  }
+
+  private async applyNotifyEdit(
+    peer: InputNotifyPeer,
     edit: Partial<Omit<InputPeerNotifySettings, '_'>>,
     local?: boolean
   ) {
@@ -188,8 +216,15 @@ export class AppNotificationsManager extends AppManager {
 
     for(const key in edit) {
       const value = edit[key as keyof typeof edit];
-      if(value === undefined) delete settings[key as keyof typeof edit];
-      else (settings as any)[key] = value;
+      if(value !== undefined) {
+        (settings as any)[key] = value;
+        continue;
+      }
+
+      delete settings[key as keyof typeof edit];
+      // * a sound goes along with the name it was read under, or the save would bring it back
+      if(key === 'sound') delete (settings as any).other_sound;
+      else if(key === 'stories_sound') delete (settings as any).stories_other_sound;
     }
 
     if(local) this.generateLocalNotifySettingsUpdate(peer, settings);

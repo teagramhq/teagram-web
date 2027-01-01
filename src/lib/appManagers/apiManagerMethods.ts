@@ -290,7 +290,7 @@ export default abstract class ApiManagerMethods extends AppManager {
     return promise;
   }
 
-  public clearCache<T extends keyof MethodDeclMap>(method: T, verify: (params: MethodDeclMap[T]['req']) => boolean) {
+  public clearCache<T extends keyof MethodDeclMap>(method: T, verify: (params: MethodDeclMap[T]['req']) => boolean = () => true) {
     const cache = this.apiPromisesCacheable[method];
     if(cache) {
       for(const queryJSON in cache) {

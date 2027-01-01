@@ -94,7 +94,7 @@ test.each(['push_keys_ids_with_accounts', 'push_keys_ids_base64', 'push_accounts
     const payload = {p: 'third-key.encrypted'};
     await push(payload);
     expect(mocks.invoke).not.toHaveBeenCalled();
-    expect(showNotification).toHaveBeenCalledExactlyOnceWith('Telegram', expect.objectContaining({
+    expect(showNotification).toHaveBeenCalledExactlyOnceWith('Teagram', expect.objectContaining({
       body: 'You have a new message', tag: 'unknown_peer'
     }));
     const {data} = showNotification.mock.calls[0][1];
@@ -137,10 +137,10 @@ test('a plaintext push uses default language only until the next successful read
   });
   const message = {loc_key: 'MESSAGE_TEXT', description: 'private text', user_id: 300};
   await push({...message, custom: {msg_id: '1'}});
-  expect(showNotification).toHaveBeenCalledExactlyOnceWith('Telegram', expect.objectContaining({body: 'You have a new message'}));
+  expect(showNotification).toHaveBeenCalledExactlyOnceWith('Teagram', expect.objectContaining({body: 'You have a new message'}));
   await push({...message, custom: {msg_id: '2'}});
   expect(read).toHaveBeenCalledTimes(3);
-  expect(showNotification).toHaveBeenNthCalledWith(2, 'Telegram', expect.objectContaining({body: 'New message in the saved language'}));
+  expect(showNotification).toHaveBeenNthCalledWith(2, 'Teagram', expect.objectContaining({body: 'New message in the saved language'}));
 });
 
 test('shows a plaintext push with safe defaults when the push_settings read fails', async() => {
@@ -150,14 +150,14 @@ test('shows a plaintext push with safe defaults when the push_settings read fail
   const message = {loc_key: 'MESSAGE_TEXT', description: 'private text', user_id: 300};
 
   await push({...message, custom: {msg_id: '1'}});
-  expect(showNotification).toHaveBeenCalledExactlyOnceWith('Telegram', expect.objectContaining({
+  expect(showNotification).toHaveBeenCalledExactlyOnceWith('Teagram', expect.objectContaining({
     body: 'You have a new message', tag: 'unknown_peer'
   }));
 
   await push({...message, custom: {msg_id: '2'}});
   expect(read).toHaveBeenCalledTimes(3);
   expect(showNotification).toHaveBeenCalledTimes(2);
-  expect(showNotification).toHaveBeenNthCalledWith(2, 'Telegram', expect.objectContaining({
+  expect(showNotification).toHaveBeenNthCalledWith(2, 'Teagram', expect.objectContaining({
     body: 'You have a new message', tag: 'unknown_peer'
   }));
 });

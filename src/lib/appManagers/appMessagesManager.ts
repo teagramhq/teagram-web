@@ -9220,6 +9220,11 @@ export class AppMessagesManager extends AppManager {
       return false;
     }
 
+    // * the server takes no change to a checklist
+    if((message as Message.message)?.media?._ === 'messageMediaToDo') {
+      return false;
+    }
+
     // a welcome message stays editable for as long as it exists, by anyone who manages them —
     // a rich one too, unless only part of it came (its id is no message's, so the rest cannot be
     // fetched)
@@ -12584,7 +12589,7 @@ export class AppMessagesManager extends AppManager {
         id: fromId,
         pFlags: {verified: true},
         access_hash: '0',
-        first_name: 'Telegram',
+        first_name: 'Teagram',
         phone: '42777'
       }]);
     }

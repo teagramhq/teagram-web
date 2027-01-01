@@ -1575,18 +1575,6 @@ export default class ChatInput {
       onClick: () => this.editMediaWithEditor(),
       verify: () => canEditMessageMediaWithEditor(this.editMessage)
     }, {
-      icon: 'gift',
-      richMessageAction: 'giftPremium',
-      text: 'GiftPremium',
-      onClick: () => this.chat.appImManager.giftPremium(this.chat.peerId),
-      verify: () => {
-        if(this.editMsgId || this.isWelcomeComposer) return;
-        return this.chat && Promise.all([
-          this.chat.canGiftPremium(),
-          this.managers.apiManager.getAppConfig()
-        ]).then(([canGift, {premium_gift_attach_menu_icon}]) => canGift && premium_gift_attach_menu_icon);
-      }
-    }, {
       icon: 'poll',
       richMessageAction: 'poll',
       text: 'Poll',
@@ -5701,9 +5689,7 @@ export default class ChatInput {
     });
     this.onMessageSent(clearDraft, true, isEphemeral);
 
-    if(document.type === 'sticker') {
-      this.managers.appStickersManager.saveRecentSticker(document.id);
-    } else if(document.type === 'gif') {
+    if(document.type === 'gif') {
       // every official client moves a gif that was just sent to the front of the saved ones
       this.managers.appGifsManager.addRecentGif(document.id);
     }

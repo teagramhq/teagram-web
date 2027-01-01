@@ -56,7 +56,6 @@ import AppStatisticsTab from '@components/sidebarRight/tabs/statistics';
 import {ChatType} from './chatType';
 import {canEditMessageMediaWithEditor, getEditMediaLangKey} from './editMessageMedia';
 import {formatFullSentTime} from '@helpers/date';
-import showToggleReadDatePopup from '@components/popups/toggleReadDate';
 import rootScope from '@lib/rootScope';
 import apiManagerProxy from '@lib/apiManagerProxy';
 import {canEditMemberTag} from '@appManagers/utils/chats/memberTag';
@@ -946,18 +945,18 @@ export default class ChatContextMenu {
       return isGif;
     })();
 
-    const verifyFavoriteSticker = async(toAdd: boolean) => {
+    const verifySavedGif = async(toAdd: boolean) => {
+      if(!isGif) {
+        return false;
+      }
+
+      const savedGifs = await this.managers.acknowledged.appGifsManager.getGifs();
+      if(!savedGifs.cached) {
+        return false;
+      }
+
       const doc = ((this.message as Message.message).media as MessageMedia.messageMediaDocument)?.document;
-      if(!(doc as MyDocument)?.sticker && !isGif) {
-        return false;
-      }
-
-      const favedStickers = await (isGif ? this.managers.acknowledged.appGifsManager.getGifs() : this.managers.acknowledged.appStickersManager.getFavedStickersStickers());
-      if(!favedStickers.cached) {
-        return false;
-      }
-
-      const found = (await favedStickers.result).some((_doc) => _doc.id === doc.id);
+      const found = (await savedGifs.result).some((_doc) => _doc.id === doc.id);
       return toAdd ? !found : found;
     };
 
@@ -989,11 +988,7 @@ export default class ChatContextMenu {
       verify: () => isAnchoredEphemeralMessage(this.message)
     }, {
       // secondary: true,
-      onClick: () => {
-        if(this.canViewReadTime === false) {
-          showToggleReadDatePopup(this.peerId, 'readTime');
-        }
-      },
+      onClick: noop,
       verify: () => this.peerId.isUser() && this.managers.appMessagesManager.canViewMessageReadParticipants(this.message),
       notDirect: () => true,
       localName: 'views',
@@ -1115,15 +1110,15 @@ export default class ChatContextMenu {
         return !!(!replies && replyTo?.reply_to_top_id);
       }
     }, {
-      icon: isGif ? 'gifs' : 'favourites',
-      text: isGif ? 'SaveToGIFs' : 'AddToFavorites',
-      onClick: this.onFaveStickerClick.bind(this, false),
-      verify: () => verifyFavoriteSticker(true)
+      icon: 'gifs',
+      text: 'SaveToGIFs',
+      onClick: this.onSaveGifClick.bind(this, false),
+      verify: () => verifySavedGif(true)
     }, {
-      icon: isGif ? 'crossgif' : 'crossstar',
-      text: isGif ? 'Message.Context.RemoveGif' : 'DeleteFromFavorites',
-      onClick: this.onFaveStickerClick.bind(this, true),
-      verify: () => verifyFavoriteSticker(false)
+      icon: 'crossgif',
+      text: 'Message.Context.RemoveGif',
+      onClick: this.onSaveGifClick.bind(this, true),
+      verify: () => verifySavedGif(false)
     }, {
       icon: 'edit',
       text: 'Edit',
@@ -1139,16 +1134,6 @@ export default class ChatContextMenu {
       verify: async() => canEditMessageMediaWithEditor(this.message as Message.message) &&
         !!this.chat.input.messageInput &&
         await this.managers.appMessagesManager.canEditMessage(this.message, 'text')
-    }, {
-      icon: 'plusround',
-      text: 'ChecklistAddTasks',
-      onClick: this.onAddTaskClick,
-      verify: async() => {
-        if(this.message._ !== 'message' || this.message.media?._ !== 'messageMediaToDo') return false
-        if(this.message.pFlags.is_outgoing) return false
-        return this.message.pFlags.out || this.message.media.todo.pFlags.others_can_append
-      }/* ,
-      cancelEvent: true */
     }, {
       icon: 'factcheck',
       text: (this.mainMessage as Message.message)?.factcheck ? 'EditFactCheck' : 'AddFactCheck',
@@ -1255,26 +1240,22 @@ export default class ChatContextMenu {
         const messageLanguage = this.messageLanguage;
         const isTextSelected = this.isTextSelected;
 
-        if(!this.chat.peerTranslation.canTranslate(true)) {
-          hotReloadGuard.showPremiumPopup({feature: 'translations'});
-        } else {
-          let textWithEntities: TextWithEntities;
-          if(isTextSelected) {
-            const {text, entities} = this.getQuotedText();
-            textWithEntities = {_: 'textWithEntities', text, entities};
-          }
-          if(message?._ === 'message' && message.media?._ === 'messageMediaPoll') {
-            textWithEntities = await this.getPollTextWithEntities(message);
-          }
-
-          const {openTranslatePopup} = await import('@components/popups/translate');
-          openTranslatePopup({
-            peerId: textWithEntities ? peerId : message.peerId,
-            textWithEntities,
-            message: textWithEntities ? undefined : message as Message.message,
-            detectedLanguage: messageLanguage
-          }, SolidJSHotReloadGuardProvider);
+        let textWithEntities: TextWithEntities;
+        if(isTextSelected) {
+          const {text, entities} = this.getQuotedText();
+          textWithEntities = {_: 'textWithEntities', text, entities};
         }
+        if(message?._ === 'message' && message.media?._ === 'messageMediaPoll') {
+          textWithEntities = await this.getPollTextWithEntities(message);
+        }
+
+        const {openTranslatePopup} = await import('@components/popups/translate');
+        openTranslatePopup({
+          peerId: textWithEntities ? peerId : message.peerId,
+          textWithEntities,
+          message: textWithEntities ? undefined : message as Message.message,
+          detectedLanguage: messageLanguage
+        }, SolidJSHotReloadGuardProvider);
       },
       verify: () => !!this.messageLanguage
     }, {
@@ -1542,8 +1523,7 @@ export default class ChatContextMenu {
 
   private createChecklistItemSubmenu = async({middleware}: CreateSubmenuArgs) => {
     const {item, completion} = this.checklistItem;
-    const message = this.message as Message.message & {media: MessageMedia.messageMediaToDo};
-    const canEdit = await this.managers.appMessagesManager.canEditMessage(message, 'text');
+    // * the server takes no change to a checklist: a task can only be read and copied
     const buttons: ButtonMenuItemOptionsVerifiable[] = [
       {
         icon: 'check',
@@ -1553,53 +1533,9 @@ export default class ChatContextMenu {
         onClick: noop
       },
       {
-        icon: completion ? 'checklist_undone' : 'checklist_done',
-        text: completion ? 'ChecklistUncheck' : 'ChecklistCheck',
-        verify: () => message.media.todo.pFlags.others_can_complete || message.fromId === this.managers.rootScope.myId,
-        onClick: () => {
-          this.managers.appMessagesManager.updateTodo({
-            peerId: message.peerId,
-            mid: message.mid,
-            taskId: item.id,
-            action: completion ? 'uncomplete' : 'complete'
-          })
-        }
-      },
-      {
         icon: 'copy',
         text: 'Copy',
         onClick: () => copyTextToClipboard(item.title.text)
-      },
-      {
-        icon: 'edit',
-        text: 'ChecklistEditItem',
-        verify: () => canEdit,
-        onClick: async() => {
-          const {default: showChecklistPopup} = await import('@components/popups/checklist');
-          showChecklistPopup({
-            chat: this.chat,
-            editMessage: message,
-            focusItemId: item.id
-          });
-        }
-      },
-      {
-        icon: 'delete',
-        text: 'ChecklistDeleteItem',
-        verify: () => canEdit,
-        separator: true,
-        danger: true,
-        onClick: async() => {
-          await this.managers.appMessagesManager.editMessage(message, message.message, {
-            newMedia: {
-              _: 'inputMediaTodo',
-              todo: {
-                ...message.media.todo,
-                list: message.media.todo.list.filter((v) => v.id !== item.id)
-              }
-            }
-          });
-        }
       }
     ];
 
@@ -1779,21 +1715,14 @@ export default class ChatContextMenu {
         // loader.replaceWith(i18n('PmRead'), ' ', formatFullSentTime(outboxReadDate.date, false, false));
         // loader.replaceWith(i18n('Chat.ContextMenu.Read'), ' ', formatFullSentTime(outboxReadDate.date, false, false));
         loader.replaceWith(formatFullSentTime(outboxReadDate.date, true, false));
-      }, (err) => {
+      }, () => {
         if(!middleware()) {
           return;
         }
 
-        if((err as ApiError).type !== 'YOUR_PRIVACY_RESTRICTED') {
-          delimiter.remove();
-          viewsButton.element.remove();
-          return;
-        }
-
-        this.canViewReadTime = false;
-        const when = i18n('PmReadShowWhen');
-        when.classList.add('show-when');
-        loader.replaceWith(i18n('Chat.ContextMenu.Read'), ' ', when);
+        // * a read time that cannot be shown leaves no entry: there is nothing to do about it
+        delimiter.remove();
+        viewsButton.element.remove();
       });
     } else if(viewsButton) {
       const reactions = (this.message as Message.message).reactions;
@@ -2149,27 +2078,13 @@ export default class ChatContextMenu {
     this.chat.input.initMessageReply(replyTo);
   };
 
-  private onFaveStickerClick = (unfave?: boolean) => {
+  private onSaveGifClick = (unsave?: boolean) => {
     const document = ((this.message as Message.message).media as MessageMedia.messageMediaDocument).document as MyDocument;
-    const docId = document.id;
-    if(document.type === 'gif') {
-      this.managers.appGifsManager.saveGif(docId, unfave);
-    } else {
-      this.managers.appStickersManager.faveSticker(docId, unfave);
-    }
+    this.managers.appGifsManager.saveGif(document.id, unsave);
   };
 
   private onEditClick = async() => {
     const message = this.getMessageWithText();
-    if(message._ === 'message' && message.media?._ === 'messageMediaToDo') {
-      const {default: showChecklistPopup} = await import('@components/popups/checklist');
-      showChecklistPopup({
-        chat: this.chat,
-        editMessage: message as any
-      });
-      return;
-    }
-
     if(message?._ === 'message' && message.suggested_post) {
       this.chat.input.initSuggestPostChange(message.mid);
       return;
@@ -2320,20 +2235,6 @@ export default class ChatContextMenu {
 
   private onStopPoll = () => {
     this.managers.appPollsManager.stopPoll(this.message as Message.message);
-  };
-
-  private onAddTaskClick = async() => {
-    if(!rootScope.premium) {
-      hotReloadGuard.showPremiumPopup();
-      return;
-    }
-
-    const {default: showChecklistPopup} = await import('@components/popups/checklist');
-    showChecklistPopup({
-      chat: this.chat,
-      editMessage: this.message as any,
-      appending: true
-    });
   };
 
   private onForwardClick = async() => {
