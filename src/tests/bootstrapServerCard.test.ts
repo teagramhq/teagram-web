@@ -1,5 +1,5 @@
 import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
-import {OwnServerKeyError, OwnServerKeyListError, ServerUnreachableError, SERVER_CHOICE_KEY, ACTIVE_SERVER_ID_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_LOGIN_USERNAME_KEY, SERVER_READY_KEY} from '@config/serverSelection';
+import {OwnServerKeyError, OwnServerKeyListError, ServerUnreachableError, SERVER_CHOICE_KEY, ACTIVE_SERVER_ID_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_LOGIN_USERNAME_KEY, SERVER_READY_KEY, SERVER_PINS_KEY} from '@config/serverSelection';
 import {CROSS_SERVER_PROFILE_CONTEXT_KEY} from '@config/serverHost';
 import {storeUsernameDraft, storeUsernameToSubmit, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {chatLink, encodeFragmentLink, inviteLink} from './helpers/fragmentLink';
@@ -384,6 +384,34 @@ describe('a tab opened for a linked server', () => {
     expect(root().textContent).not.toContain('Could not connect to Teagram\'s server');
     expect(dependencies.probeWebSocket).not.toHaveBeenCalled();
     expect(button('Try again').disabled).toBe(false);
+  });
+
+  // a server that answers with something else than a discovery document gets the same line as one that
+  // does not answer: Teagram's server has no line of its own for it
+  describe.each([
+    ['a 404', 404, 'Not found'],
+    ['a 200 that is no discovery document', 200, '<!doctype html>']
+  ])('when Teagram\'s server answers discovery with %s', (_name, status, body) => {
+    async function answer() {
+      const actual = await vi.importActual<typeof import('@config/serverSelection')>('@config/serverSelection');
+      mocks.resolveServerProfile.mockImplementation(actual.resolveServerProfile);
+      vi.stubGlobal('fetch', vi.fn(async() => new Response(body, {status})));
+    }
+
+    it.each<[string, (card: Awaited<ReturnType<typeof setup>>['card']) => Promise<unknown>]>([
+      ['at startup', (card) => card.own(OWN)],
+      ['in a linked tab', async(card) => (await card.linked('server.teagram.io', vi.fn(async() => {})))()]
+    ])('says %s that it cannot be reached, and offers "Try again"', async(_where, connect) => {
+      const {card, dependencies} = await setup();
+      await answer();
+
+      await connect(card);
+
+      expect(root().textContent).toContain('Could not connect to Teagram\'s server');
+      expect(root().textContent).not.toContain('Check the address');
+      expect(button('Try again').disabled).toBe(false);
+      expect(dependencies.probeWebSocket).not.toHaveBeenCalled();
+    });
   });
 
   // only the pin write of Teagram's own server says that the browser could not save it
@@ -4844,5 +4872,24 @@ describe('a link opened while the app loads, before the server it names is read'
     context.mount();
 
     await vi.waitFor(() => expect(context.app.sent).toHaveBeenCalledWith('Alice_123'));
+  });
+});
+
+describe('a pin store that cannot be read', () => {
+  it('asks to confirm no fingerprint for another server, and says the server cannot be saved', async() => {
+    mocks.resolveServerProfile.mockResolvedValue(profile(OTHER, 'first-use'));
+    localStorage.setItem(SERVER_PINS_KEY, '{"chat.example":');
+    const {card, dependencies} = await setup();
+    await card.change();
+
+    type(hostField(), OTHER);
+    press('Next');
+
+    await vi.waitFor(() => expect(root().textContent).toContain('Could not save this server in this browser.'));
+    expect(mocks.showBootDialog).not.toHaveBeenCalled();
+    expect(mocks.writeServerPin).not.toHaveBeenCalled();
+    expect(dependencies.probeWebSocket).not.toHaveBeenCalled();
+    expect(button('Try again').disabled).toBe(false);
+    expect(localStorage.getItem(SERVER_PINS_KEY)).toBe('{"chat.example":');
   });
 });

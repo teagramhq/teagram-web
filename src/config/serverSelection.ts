@@ -384,6 +384,11 @@ export function readServerPins(): Record<string, ServerPin> {
   return parseServerPins() || {};
 }
 
+// `false` means no pin can be written: `updateServerPins` refuses such a store
+export function canReadServerPins() {
+  return !!parseServerPins();
+}
+
 // `settle` runs once the lock is held, before `update` looks at anything: a wait for the lock can be long
 export function updateServerPins(update: (pins: Record<string, ServerPin>) => void, settle?: () => Promise<unknown>) {
   if(typeof navigator === 'undefined' || !navigator.locks) {

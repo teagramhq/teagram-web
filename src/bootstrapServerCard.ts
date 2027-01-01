@@ -3,6 +3,7 @@
 // no worker or storage ever belongs to another server than the one on screen.
 import {
   ACTIVE_SERVER_ID_KEY,
+  canReadServerPins,
   cleanServerHost,
   DEFAULT_SERVER_HOST,
   forgetServer,
@@ -1109,6 +1110,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       if(pinState === 'first-use') {
         if(!navigator.locks) {
           fail('Teagram.Server.PinUnavailable');
+          return;
+        }
+        // nothing is asked about a fingerprint that could not be kept
+        if(!canReadServerPins()) {
+          if(await followedElsewhere()) return;
+          fail('Teagram.Server.SaveFailed', true);
           return;
         }
         view.show();
