@@ -357,6 +357,44 @@ test('reuses new-peer metadata and skips bot startup lookups for regular peers',
   expect(harness.passEntities).toEqual({messageEntityBotCommand: true});
 });
 
+// * the link reports a post that is not there itself, through the chat that the app opens for it
+test('says once that the post of a private link is not there', async() => {
+  const {openPrivatePostLink} = await import('@lib/openPrivatePostLink');
+  const appImManager = (await import('@lib/appImManager')).default as any;
+  const {harness, chat} = makeMountableSetPeerHarness();
+  const linkedPeerId = (42).toPeerId(true);
+  Object.assign(chat, {peerId: linkedPeerId, bubbles: harness});
+  harness.getMountedBubble = vi.fn(async(): Promise<undefined> => undefined);
+  harness.findNextMountedBubbleByMsgId = vi.fn((): undefined => undefined);
+  harness.managers.appMessagesManager.getInboxReadMaxId = vi.fn(async() => 0);
+  const {chats, op} = appImManager;
+  const {managers} = moduleMocks.rootScope as any;
+  Object.assign(moduleMocks.rootScope, {managers: {
+    appUsersManager: {isBotforum: async() => false, getUser: async(): Promise<undefined> => undefined},
+    appChatsManager: {getChat: async() => ({_: 'channel', id: 42})},
+    appMessagesIdsManager: {generateMessageId: async(id: number) => id},
+    appMessagesManager: {getMessageByPeer: async() => ({mid: 2})}
+  }});
+  let rendered: Promise<unknown>;
+  Object.assign(appImManager, {chats: [chat], op: async(options: any) => {
+    const result = await harness.setPeer({...options, peerId: linkedPeerId, samePeer: false, sameSearch: false});
+    await (rendered = result.promise);
+  }});
+
+  try {
+    await openPrivatePostLink({_: 'internalLinkTypePrivatePost', channel: '42', post: '2'} as any);
+    await rendered;
+    // * the chat's own word on it comes once its animations are over
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    expect(harness.getMountedBubble).toHaveBeenCalled();
+    expect(moduleMocks.toastNew.mock.calls).toEqual([[{langPackKey: 'MessageNotFound'}]]);
+  } finally {
+    Object.assign(appImManager, {chats, op});
+    Object.assign(moduleMocks.rootScope, {managers});
+  }
+});
+
 // * such an opening must not wait on a read of an earlier try, which may be waiting out its retries
 test.each([true, undefined])('reads the history that opens a chat anew only when asked to (%s)', async(fresh) => {
   const {harness, chat} = makeMountableSetPeerHarness();

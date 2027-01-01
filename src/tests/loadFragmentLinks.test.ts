@@ -41,7 +41,7 @@ vi.mock('@helpers/loadFragmentLinksImpl', async(importOriginal) => {
   return importOriginal<typeof import('@helpers/loadFragmentLinksImpl')>();
 });
 
-import {handleFragmentLinkLoad, loadFragmentLinks, mayLoadFragmentDecoder as mayLoadFragmentDecoderFromLoader} from '@helpers/loadFragmentLinks';
+import {handleFragmentLinkLoad, loadFragmentLinks, loadStartupFragmentLinks, mayLoadFragmentDecoder as mayLoadFragmentDecoderFromLoader} from '@helpers/loadFragmentLinks';
 import {mayLoadFragmentDecoder as mayLoadFragmentDecoderFromValidator, validateFragmentLink} from '@helpers/validateFragmentLink';
 import {parsePrivateUsernameInviteSecret} from '@/pages/privateUsernameInviteParse';
 
@@ -64,6 +64,13 @@ describe('fragment opener loading', () => {
 
   it.each([...fragmentVectors.valid, ...fragmentVectors.invalid])('keeps startup and opener preflight checks aligned for $code', ({code}) => {
     expect(mayLoadFragmentDecoderFromValidator(code)).toBe(mayLoadFragmentDecoderFromLoader(code));
+  });
+
+  // * the link's own 15 seconds are counted by the chat manager, which the start has yet to reach
+  it('does not hold a start for the code of a private post link', async() => {
+    // * a type 3 header: a post of a private channel, on this server
+    expect(loadStartupFragmentLinks('#~QwAAAAAAAAAq', true)).toBeUndefined();
+    expect(mocks.loaderLoaded).not.toHaveBeenCalled();
   });
 
   it('rejects wrong-version fragments before loading either chunk', async() => {
@@ -168,5 +175,9 @@ describe('fragment opener loading', () => {
     await expect(parsePrivateUsernameInviteSecret(fragment)).resolves.toBe('a'.repeat(64));
 
     expect(mocks.decode).toHaveBeenCalledWith(fragment);
+  });
+
+  it('holds a start for the code of another link', async() => {
+    await expect(loadStartupFragmentLinks('#~QQHDpNc', true)).resolves.toHaveProperty('openFragmentHash');
   });
 });

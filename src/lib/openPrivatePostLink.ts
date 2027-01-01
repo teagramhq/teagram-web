@@ -31,7 +31,7 @@ type Opening = {
   // * the app has been asked to open the chat, and `moving` until it answers
   shown: boolean,
   // * what the user had on screen when the app was asked
-  moving?: {chat: Chat, peerId: PeerId, change: number},
+  moving?: {chat: Chat, peerId: PeerId, threadId: number, change: number},
   // * the chat the link leads to, and its topic or thread once the app is about to open it: going
   // * anywhere else cancels
   peerId: PeerId,
@@ -78,9 +78,14 @@ function closeChat(opening: Opening, reopen?: () => Promise<unknown>) {
   opening.back = reopen ? opening.peerId : appImManager.chats?.[appImManager.chats.length - 2]?.peerId;
   const told = new Promise<unknown>((resolve) => appImManager.addEventListener('peer_changed', resolve, {once: true}));
   // * a throw here must not keep the opening from ending
-  return new Promise((resolve) => resolve(reopen ? reopen() : appImManager.setPeer()))
+  const closing = new Promise((resolve) => resolve(reopen ? reopen() : appImManager.setPeer()))
   .then(() => Promise.race([told, pause(500)]))
   .catch((error: unknown) => log.error('closing the chat failed', error));
+  // * a link opened meanwhile waits for it, so as not to be taken for the user going elsewhere
+  const cleanup: Promise<unknown> = appImManager.linkCleanup = Promise.race([closing, pause(1000)]).then(() => {
+    if(appImManager.linkCleanup === cleanup) appImManager.linkCleanup = undefined;
+  });
+  return closing;
 }
 
 type Destination = {peerId?: PeerId, threadId?: number, monoforumThreadId?: PeerId};
@@ -280,10 +285,12 @@ export async function openPrivatePostLinkOrThrow(link: InternalLink.InternalLink
   appImManager.addEventListener('peer_changing', onPeerChanging);
   appImManager.addEventListener('chat_changing', onChatChanging);
 
+  // * what the user had on screen before a chat that could not be opened
+  let failedFrom: Opening['moving'];
   const move = (options: Parameters<typeof appImManager.op>[0]) => {
     if(opening.over || isSessionLeaving(session)) throw CANCELLED;
     const {chat} = appImManager;
-    opening.moving = {chat, peerId: chat.peerId, change: chat.bubbles?.peerChangeId};
+    const from = opening.moving = {chat, peerId: chat.peerId, threadId: chat.threadId, change: chat.bubbles?.peerChangeId};
     opening.shown = true;
     // * the app's own lookups are behind once it asks: an account switch can have begun during them
     const dropped = (to: Destination) => {
@@ -302,11 +309,12 @@ export async function openPrivatePostLinkOrThrow(link: InternalLink.InternalLink
       const {chat} = appImManager;
       const shown = target.lastMsgId && await chat.bubbles.getMountedBubble(makeFullMid(chat.peerId, target.lastMsgId));
       if(!shown) throw MISSING;
-    }, async(error: ApiError) => {
-      // * the chat reads more than the post, the old group of an upgraded one too: only the server's
-      // * answer for the post itself refuses the link
-      if(REFUSALS.has(error?.type)) await readPost(managers, opening.peerId, target.lastMsgId);
-      throw error;
+    }, (error: ApiError) => {
+      failedFrom = from;
+      // * the chat reads more than the post, the old group of an upgraded one too: only an answer for
+      // * the history the link leads to refuses it
+      const read = error?.historyOf;
+      throw read && REFUSALS.has(error.type) && read.peerId === opening.peerId && read.threadId === opening.threadId ? REFUSED : error;
     }).finally(() => opening.moving = undefined);
   };
 
@@ -328,8 +336,10 @@ export async function openPrivatePostLinkOrThrow(link: InternalLink.InternalLink
       throw CANCELLED;
     }
     const {chat} = appImManager;
-    // * a chat that failed to open stays hidden by itself; one given up has been seen to already
-    if(!opening.over && opening.shown && chat.peerId === opening.peerId && chat.peerChangeFailed) {
+    // * a chat the link took the user to stays selected when it fails, and does not always say that it
+    // * failed: not for a history that fails once its answer has started. One given up has been seen to
+    const taken = failedFrom && leadsTo(opening, chat) && (chat !== failedFrom.chat || !leadsTo(opening, failedFrom));
+    if(!opening.over && opening.shown && chat.peerId === opening.peerId && (chat.peerChangeFailed || taken)) {
       opening.closing = closeChat(opening);
     }
     opening.over = true;

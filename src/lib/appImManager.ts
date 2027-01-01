@@ -2022,24 +2022,37 @@ export class AppImManager extends EventListenerBase<{
   /** when the link being opened was asked for, if its code had to be loaded first */
   public linkAskedAt: number;
 
+  /** the closing of a chat that a given-up link left behind: the app's own move, not the user's */
+  public linkCleanup: Promise<unknown>;
+
   /**
    * Opens a link once its code is there. The link's account, place and 15 seconds are taken here, so that
-   * code which arrives late, or not at all, does and says nothing the link no longer may.
+   * code which arrives late, or not at all, does and says nothing the link no longer may. `address` is
+   * the link's own, when it came from the address bar.
    */
-  public openWhenLoaded<T>(load: Promise<T>, open: (loaded: T) => unknown) {
+  public openWhenLoaded<T>(load: Promise<T>, open: (loaded: T) => unknown, address?: string) {
     const session = getAccountSession();
-    const {chat} = this;
+    let chat: Chat, was: number;
     // * the first chat builds its parts when the app is idle, which changes no peer
     const change = () => chat.bubbles?.peerChangeId || 0;
-    const was = change();
+    const mark = () => {
+      chat = this.chat;
+      was = change();
+    };
+    mark();
     // * a newer link takes this one's place, one that changes no chat too
     let outdated: boolean;
     onNextLink.push(() => outdated = true);
     // * an earlier load of the same link hands its time on
     const askedAt = this.linkAskedAt || Date.now();
     const left = () => outdated || isSessionLeaving(session) || this.chat !== chat || change() !== was;
+    // * the closing under way moves the app and takes the address: the link waits for it, and starts from there
+    const ready = this.linkCleanup ? Promise.all([load, this.linkCleanup.then(() => {
+      mark();
+      if(address && !outdated && !isSessionLeaving(session)) appNavigationController.overrideHash(address);
+    })]).then(([loaded]) => loaded) : load;
     // * whichever comes first: the code, or the end of the link's time
-    return Promise.race([load, pause(askedAt + 15000 - Date.now()).then((): never => {
+    return Promise.race([ready, pause(askedAt + 15000 - Date.now()).then((): never => {
       throw new Error('link code timeout (15 s)');
     })]).then((loaded) => {
       if(left()) return;
@@ -2074,7 +2087,7 @@ export class AppImManager extends EventListenerBase<{
       }
     };
 
-    if(this.isTimedFragment(hash)) void this.openWhenLoaded(Promise.all([load, this.startupReady]).then(([links]) => links), route);
+    if(this.isTimedFragment(hash)) void this.openWhenLoaded(Promise.all([load, this.startupReady]).then(([links]) => links), route, hash);
     else void handleFragmentLinkLoad(load, route, (error) => this.reportFragmentLinkLoadFailure(error, hash));
   }
 
@@ -2088,7 +2101,7 @@ export class AppImManager extends EventListenerBase<{
       this.loadFragmentRoute(hash, getRuntimeServerId() === 'default' || allowed, false, routeId);
     };
 
-    if(this.isTimedFragment(hash)) void this.openWhenLoaded(load, route);
+    if(this.isTimedFragment(hash)) void this.openWhenLoaded(load, route, hash);
     else void load.then(route).catch((error: unknown) => this.reportFragmentLinkLoadFailure(error, hash));
   }
 

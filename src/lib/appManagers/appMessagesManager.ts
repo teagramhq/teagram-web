@@ -14448,6 +14448,8 @@ export class AppMessagesManager extends AppManager {
             break;
         }
 
+        // * one opening of a chat reads more than one history
+        error.historyOf = {peerId, threadId: requestOptions.threadId};
         throw error;
       }
     });

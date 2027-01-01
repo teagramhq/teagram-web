@@ -7298,7 +7298,7 @@ export default class ChatBubbles {
           }
         }
 
-        if(isTarget && !foundTarget) {
+        if(isTarget && !foundTarget && !options.quiet) {
           afterSetPromise.then(() => {
             toastNew({langPackKey: 'MessageNotFound'});
           });

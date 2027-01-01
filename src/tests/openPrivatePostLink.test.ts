@@ -5,6 +5,7 @@ import {AppChatsManager} from '@appManagers/appChatsManager';
 import getServerMessageId from '@appManagers/utils/messageId/getServerMessageId';
 import DialogsStorage from '@lib/storages/dialogs';
 import {PerformanceRpcTrace} from '@appManagers/performanceTrace';
+import {AppMessagesManager, HistoryType} from '@appManagers/appMessagesManager';
 
 const mocks = vi.hoisted(() => ({
   managers: {} as any,
@@ -56,6 +57,7 @@ const page = (chats: unknown[], more?: boolean) => more ?
 const requests = (method: string) => wire.mock.calls.filter(([name]) => name === method).length;
 
 let wire: ReturnType<typeof vi.fn>;
+let apiManager: any;
 let chats: Map<number, any>;
 let held: Set<number>;
 let listeners: Map<string, Set<(...args: any[]) => void>>;
@@ -81,7 +83,7 @@ function createApiManager() {
 }
 
 function setUpManagers() {
-  const apiManager = createApiManager();
+  apiManager = createApiManager();
   const save = (result: any) => {
     result.chats?.forEach((chat: any) => chats.set(chat.id, chat));
     return result;
@@ -587,6 +589,8 @@ describe('open private post links', () => {
 
   describe('once the chat has started to open', () => {
     let fail: (error: unknown) => void;
+    // * the chat does not mark itself failed for a history that fails after its answer has started
+    let failUnmarked: (error: unknown) => void;
     let render: () => void;
     let landed: number[];
 
@@ -611,6 +615,7 @@ describe('open private post links', () => {
             app.chat.peerChangeFailed = true;
             reject(error);
           };
+          failUnmarked = reject;
         });
       });
     });
@@ -620,8 +625,7 @@ describe('open private post links', () => {
       await wait();
 
       // * let go of between the two reads
-      server['messages.getHistory'] = () => Promise.reject({code: 400, type: 'PEER_ID_INVALID'});
-      fail({type: 'PEER_ID_INVALID'});
+      fail({type: 'PEER_ID_INVALID', historyOf: {peerId: PEER_ID}});
       await wait(1000);
 
       expect(toasts()).toEqual(['LinkNotFound']);
@@ -677,6 +681,31 @@ describe('open private post links', () => {
       expect(toasts()).toEqual(['Error.AnError']);
       expect(mocks.appImManager.setPeer).toHaveBeenCalledTimes(1);
       expect(location.hash).toBe(fragment);
+    });
+
+    it('closes the chat that failed without saying so, and keeps the link', async() => {
+      openFromAddressBar();
+      await wait(1000);
+
+      failUnmarked({type: 'NETWORK_BAD_RESPONSE'});
+      await wait(1000);
+
+      expect(toasts()).toEqual(['Error.AnError']);
+      expect(mocks.appImManager.setPeer).toHaveBeenCalledTimes(1);
+      expect(location.hash).toBe(fragment);
+    });
+
+    it('stays in the chat the user was in when a jump within it fails', async() => {
+      mocks.appImManager.chat.peerId = PEER_ID;
+      click();
+      await wait();
+
+      failUnmarked({type: 'NETWORK_BAD_RESPONSE'});
+      await wait(1000);
+
+      expect(toasts()).toEqual(['Error.AnError']);
+      expect(mocks.appImManager.setPeer).not.toHaveBeenCalled();
+      expect(mocks.appImManager.setInnerPeer).not.toHaveBeenCalled();
     });
 
     it('lands nowhere when the render comes after 15 seconds: the chat is closed and the link kept', async() => {
@@ -1038,14 +1067,35 @@ describe('open private post links', () => {
       expect(toasts()).toEqual([]);
     });
 
+    // * the chat's read as the worker makes it: its error says which history failed
+    const workerRead = (options: {peerId: PeerId, threadId?: number}) => AppMessagesManager.prototype.requestHistory.call(
+      Object.assign(Object.create(AppMessagesManager.prototype), {
+        apiManager,
+        appPeersManager: {getInputPeerById: inputPeer},
+        appChatsManager: {forbidChannel: () => {}},
+        getMessageByPeer: (): undefined => undefined,
+        getChannelAvailableMinIdGeneration: () => 0,
+        getHistoryType: () => options.threadId ? HistoryType.Thread : HistoryType.Chat
+      }),
+      {...options, offsetId: POST_MID, limit: 50},
+      true
+    );
+
+    const chatReads = (from?: PeerId) => {
+      const app = mocks.appImManager;
+      app.op = vi.fn(async(options: any) => {
+        const peerId = options.peer.id.toPeerId(true);
+        if(options.dropped({peerId, threadId: options.threadId})) return;
+        app.chat.peerId = peerId;
+        app.chat.threadId = options.threadId;
+        await workerRead({peerId: from ?? peerId, threadId: options.threadId});
+      });
+    };
+
     // * an upgraded group's older messages are read from the group it was, which may refuse
     it('keeps the link when what is refused is not the post asked for', async() => {
-      server['messages.getHistory'] = (params) => params.peerId === PEER_ID ? Promise.resolve({}) : fail('PEER_ID_INVALID')();
-      mocks.appImManager.op = vi.fn(async(options: any) => {
-        mocks.appImManager.chat.peerId = options.peer.id.toPeerId(true);
-        mocks.appImManager.chat.peerChangeFailed = true;
-        await render(-7 as PeerId, true);
-      });
+      chatReads(-7 as PeerId);
+      server['messages.getHistory'] = (params) => params.peer.peer_id === -7 ? fail('PEER_ID_INVALID')() : Promise.resolve({});
 
       openFromAddressBar();
       await wait(1000);
@@ -1054,15 +1104,35 @@ describe('open private post links', () => {
       expect(location.hash).toBe(fragment);
     });
 
-    it('refuses the link when the post itself is refused by then', async() => {
+    it('refuses the link at once when the post is refused by then, though the connection drops just after', async() => {
+      chatReads();
       let read = 0;
-      server['messages.getHistory'] = () => read++ ? fail('CHANNEL_PRIVATE')() : Promise.resolve({});
+      // * the opening's own read, the chat's, and from then on nothing answers
+      const answers = [answer({}), fail('CHANNEL_PRIVATE')];
+      server['messages.getHistory'] = () => (answers[read++] || cut)();
 
       openFromAddressBar();
       await wait(1000);
 
       expect(toasts()).toEqual(['LinkNotFound']);
       expect(location.hash).toBe('');
+      expect(read).toBe(2);
+
+      await wait(20_000);
+      expect(toasts()).toEqual(['LinkNotFound']);
+    });
+
+    it('refuses a comment link when the replies it renders are refused, though the group\'s history is not', async() => {
+      chatReads();
+      const group = {_: 'channel', id: GROUP_ID};
+      server['messages.getDiscussionMessage'] = answer({chats: [group], message: {peerId: GROUP_ID.toPeerId(true), mid: TOPIC}});
+      server['messages.getHistory'] = answer({});
+      server['messages.getReplies'] = fail('CHANNEL_PRIVATE');
+
+      openPrivatePostLink({...link, comment: '5'});
+      await wait(1000);
+
+      expect(toasts()).toEqual(['LinkNotFound']);
     });
   });
 

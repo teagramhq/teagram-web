@@ -13,6 +13,9 @@ import {PEER_CHANGED_ERROR} from '@components/chat/peerChangedError';
 import {setCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import {openPrivatePostLink} from '@lib/openPrivatePostLink';
 import {CROSS_SERVER_PROFILE_CONTEXT_KEY} from '@config/serverHost';
+import * as code from '@lib/fragmentLinkOpen';
+import appNavigationController from '@components/appNavigationController';
+import appSidebarRight from '@components/sidebarRight';
 
 /** What opening a private post link relies on in the chat list's storage, the chat and the link processor */
 
@@ -465,6 +468,114 @@ describe('a private post link still being read', () => {
     await openThenType(hash);
 
     expect(op).toHaveBeenCalledTimes(1);
+  });
+});
+
+// * giving up the first closes its chat, which moves the app a moment later
+describe('a second private post link opened while the first renders in a stacked chat', () => {
+  const manager = appImManager as any;
+  const post = (postId: number) => encodeFragmentLink({type: 3, channelId: BigInt(42), messageId: BigInt(postId)});
+  let op: ReturnType<typeof vi.fn>;
+  let previous: any;
+  const createChat = (peerId: number) => ({
+    peerId,
+    inited: true,
+    bubbles: {peerChangeId: 0, cancelPeerChange() { ++this.peerChangeId; }, getMountedBubble: async() => ({})},
+    publishBackground: vi.fn(),
+    beforeDestroy: vi.fn(),
+    destroy: vi.fn()
+  });
+  // * the app takes the address for the chat it goes back to
+  const takeAddress = () => appNavigationController.overrideHash('#1');
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setCurrentAccount(1);
+    previous = {myId: rootScope.myId, managers: rootScope.managers, appManagers: manager.managers, tabId: manager.tabId};
+    rootScope.myId = (1).toPeerId();
+    rootScope.managers = {
+      appUsersManager: {isBotforum: async() => false, getUser: async(): Promise<void> => undefined},
+      appChatsManager: {getChat: async() => ({_: 'channel', id: 42})},
+      appMessagesIdsManager: {generateMessageId: async(id: number) => id},
+      appMessagesManager: {getMessageByPeer: async() => ({})}
+    } as any;
+    Object.assign(manager, {
+      managers: rootScope.managers,
+      tabId: 1,
+      chats: [createChat(1)],
+      startupLink: {phase: 'starting', sequence: 0},
+      linkCleanup: undefined,
+      log: Object.assign(vi.fn(), {error: vi.fn()})
+    });
+    manager.onFragmentLinksStartupReady();
+    vi.spyOn(manager, 'getPeerMigratedTo').mockResolvedValue(undefined);
+    vi.spyOn(manager, 'chatsSelectTab').mockImplementation(() => {});
+    Object.assign(appSidebarRight, {getTab: (): undefined => undefined, replaceSharedMediaTab: () => {}, toggleSidebar: () => {}});
+    manager.addEventListener('peer_changed', takeAddress);
+    // * the chat of a link is stacked on the one before, and the first never renders
+    op = vi.spyOn(manager, 'op').mockImplementation((options: any) => {
+      const from = manager.chat;
+      const chat = createChat(-42);
+      manager.chats.push(chat);
+      manager.dispatchEvent('chat_changing', {from, to: chat});
+      return op.mock.calls.length === 1 ? new Promise(() => {}) : Promise.resolve(options);
+    });
+  });
+
+  afterEach(async() => {
+    await vi.advanceTimersByTimeAsync(20_000);
+    manager.removeEventListener('peer_changed', takeAddress);
+    rootScope.myId = previous.myId;
+    rootScope.managers = previous.managers;
+    Object.assign(manager, {managers: previous.appManagers, tabId: previous.tabId});
+    history.replaceState(null, '', '/');
+    appNavigationController.overrideHash('');
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const ask = (hash: string) => {
+    appNavigationController.overrideHash(hash);
+    history.replaceState(null, '', '/' + hash);
+    manager.onHashChange(true);
+  };
+
+  it.each([
+    ['is there already', 0],
+    ['arrives after the chat has closed', 1000]
+  ])('opens the second post when its code %s', async(_, delay) => {
+    mocks.loadFragmentLinks.mockImplementation(() => Promise.resolve(code));
+    ask(post(2));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(op).toHaveBeenCalledTimes(1);
+
+    const load = deferredPromise<any>();
+    mocks.loadFragmentLinks.mockReturnValue(load);
+    if(!delay) load.resolve(code);
+    ask(post(3));
+    await vi.advanceTimersByTimeAsync(delay);
+    load.resolve(code);
+    await vi.advanceTimersByTimeAsync(1000);
+
+    expect(op).toHaveBeenCalledTimes(2);
+    expect(op.mock.calls[1][0]).toEqual(expect.objectContaining({lastMsgId: 3}));
+    expect(manager.chats.map((chat: any) => chat.peerId)).toEqual([1, -42]);
+    expect(mocks.toastNew).not.toHaveBeenCalled();
+    expect(location.hash).toBe('');
+  });
+
+  // * the closing of the first chat takes the address
+  it('keeps the second link in the address when that post cannot be opened', async() => {
+    mocks.loadFragmentLinks.mockImplementation(() => Promise.resolve(code));
+    ask(post(2));
+    await vi.advanceTimersByTimeAsync(0);
+
+    op.mockImplementation(() => Promise.reject({type: 'NETWORK_BAD_RESPONSE'}));
+    ask(post(3));
+    await vi.advanceTimersByTimeAsync(2000);
+
+    expect(mocks.toastNew.mock.calls).toEqual([[{langPackKey: 'Error.AnError'}]]);
+    expect(location.hash).toBe(post(3));
   });
 });
 

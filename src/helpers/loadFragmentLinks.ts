@@ -15,6 +15,11 @@ export function loadFragmentLinks(fragment?: string, isDefaultServer?: boolean) 
   return load().catch(load).then(({loadFragmentLinksImpl}) => loadFragmentLinksImpl(fragment, isDefaultServer));
 }
 
+// * what a signed-in start waits for. A private post's code has the link's own 15 seconds, which the chat manager
+// * counts, so the start does not wait for it
+export const loadStartupFragmentLinks = (fragment: string, isDefaultServer: boolean) =>
+  /^#~Q[w-z0-9_-]/.test(fragment) ? undefined : loadFragmentLinks(fragment, isDefaultServer);
+
 export const handleFragmentLinkLoad = <T>(
   request: Promise<T>,
   onLoaded: (value: T) => unknown,
