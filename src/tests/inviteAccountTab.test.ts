@@ -628,6 +628,15 @@ describe.each(tabs)('%s that has taken its invite', (_name, send) => {
 describe('an account tab opened a newer invite while the chunk of its handoff is on its way', () => {
   const newer = inviteLink();
 
+  // the reloaded tab saves its choice, which it only does under a lock: jsdom has none
+  beforeEach(() => {
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: {request: async(_name: string, run: () => unknown) => run()}
+    });
+  });
+  afterEach(() => { Reflect.deleteProperty(navigator, 'locks'); });
+
   async function openWhileHeld() {
     const taken = appTakingTheInvite();
     mocks.resolveServerProfile.mockResolvedValue(profile(OWN, 'default'));

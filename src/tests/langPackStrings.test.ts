@@ -8,7 +8,7 @@ it('keeps the generated language file as `pnpm run format-lang` writes it from i
   const root = mkdtempSync(join(tmpdir(), 'format-lang-'));
   try {
     mkdirSync(join(root, 'scripts/out'), {recursive: true});
-    for(const file of ['lang.ts', 'langSign.ts', 'scripts/format_lang.js']) {
+    for(const file of ['lang.ts', 'langBoot.ts', 'langSign.ts', 'scripts/format_lang.js']) {
       copyFileSync(join('src', file), join(root, file));
     }
 

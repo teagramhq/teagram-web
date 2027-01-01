@@ -733,6 +733,11 @@ describe('a reload after a server switch', () => {
   const TARGET = 'teagram.server-target.v1';
 
   beforeEach(() => {
+    // the choice is only saved under a lock, which jsdom does not have
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: {request: async(_name: string, run: () => unknown) => run()}
+    });
     localStorage.setItem(SERVER_CHOICE_KEY, 'chat.example');
     localStorage.setItem(ACTIVE_SERVER_ID_KEY, ID('a'));
     vi.stubGlobal('WebSocket', class extends EventTarget {
@@ -753,6 +758,7 @@ describe('a reload after a server switch', () => {
     mocks.saved.mockReset();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    Reflect.deleteProperty(navigator, 'locks');
     document.body.replaceChildren();
     forgetActiveServer();
     localStorage.clear();
