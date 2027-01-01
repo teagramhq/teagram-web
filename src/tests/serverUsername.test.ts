@@ -8,11 +8,13 @@ describe('a kept username that cannot be read', () => {
     vi.restoreAllMocks();
   });
 
-  it('is logged without the name', () => {
+  it('is dropped, and logged without the name', () => {
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     sessionStorage.setItem(SERVER_USERNAME_DRAFT_KEY, 'Alice_123');
 
     expect(takeUsernameDraft('web.teagram.io')).toBe('');
+
+    expect(sessionStorage.getItem(SERVER_USERNAME_DRAFT_KEY)).toBeNull();
 
     expect(logged).toHaveBeenCalledExactlyOnceWith('Could not read the kept username', 'SyntaxError');
   });

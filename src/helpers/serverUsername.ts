@@ -20,8 +20,10 @@ function store(key: string, host: string, username: string) {
 
 function take(key: string, host: string) {
   try {
-    const value = JSON.parse(sessionStorage.getItem(key) || 'null');
+    const stored = sessionStorage.getItem(key);
+    // removed first: one that can't be parsed would otherwise be read again on every start
     sessionStorage.removeItem(key);
+    const value = JSON.parse(stored || 'null');
     return value?.host === host && typeof value.username === 'string' ? value.username as string : '';
   } catch(error) {
     // the name of the error only: a parse message quotes what was stored

@@ -242,6 +242,31 @@ describe('a switch whose checked server cannot be remembered', () => {
   });
 });
 
+// with no lock, a write could overwrite the choice another tab has just saved
+describe('a browser without Web Locks, with a matching pin', () => {
+  it.each<[string, string, (card: Awaited<ReturnType<typeof setup>>['card']) => Promise<void>]>([
+    ['Teagram\'s server', OWN, (card) => card.own(OWN)],
+    ['another server', OTHER, async(card) => {
+      await card.change();
+      type(hostField(), OTHER);
+      press('Next');
+    }]
+  ])('does not save %s, and says so', async(_name, host, connect) => {
+    mocks.resolveServerProfile.mockResolvedValue(profile(host));
+    delete (navigator as any).locks;
+    const {card, dependencies} = await setup();
+
+    await connect(card);
+
+    await vi.waitFor(() => expect(root().textContent).toContain('Could not save this server'));
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBeNull();
+    expect(localStorage.getItem(ACTIVE_SERVER_ID_KEY)).toBeNull();
+    expect(mocks.storeSavedServerTarget).not.toHaveBeenCalled();
+    expect(dependencies.startApp).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+  });
+});
+
 describe('a tab opened for a linked server', () => {
   it('selects the host it was opened for, also when that server is already the active one', async() => {
     saveOther();

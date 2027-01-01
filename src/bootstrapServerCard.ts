@@ -201,9 +201,10 @@ function writeSavedServer(host: string, id: string, server: DiscoveredServer) {
 }
 
 // every tab writes the choice under one lock, so none overwrites what another has just saved. A
-// switch also drops the workers under it, so none drops those of a server another tab just saved
-function withChoiceLock(write: () => void | Promise<void>): Promise<void> | void {
-  if(!navigator.locks) return write();
+// switch also drops the workers under it, so none drops those of a server another tab just saved.
+// With no lock nothing is written, as for the pins
+function withChoiceLock(write: () => void | Promise<void>): Promise<void> {
+  if(!navigator.locks) return Promise.reject(new Error('This browser cannot safely save the server choice'));
   return navigator.locks.request(SERVER_CHOICE_LOCK, async() => write());
 }
 
