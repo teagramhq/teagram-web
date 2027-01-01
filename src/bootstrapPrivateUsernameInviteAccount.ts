@@ -99,6 +99,15 @@ export async function bootReservedInviteAccountProfile(
 
   if(profile.id === 'default' && !profile.pin && buildTarget) {
     const host = buildTarget.mode === 'private' ? new URL(buildTarget.endpoint).hostname : pageHost;
+    // a build may name Teagram's server too: its key is checked before anything connects
+    if(isOwnServerHost(host)) {
+      try {
+        await resolveServerProfile(host);
+      } catch(error) {
+        await showFailure(error);
+        return;
+      }
+    }
     setActiveContext('default', host, buildTarget);
     setConnectPolicy(host, buildTarget, true);
     await startAccountTab();

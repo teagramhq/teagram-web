@@ -92,6 +92,44 @@ describe('reserved private username invite account profile', () => {
     expect(deps.probeWebSocket).not.toHaveBeenCalled();
   });
 
+  // an account tab of a page on the build target: no pin, and the server is the one the build names
+  function buildTargetTab(host: string, resolve: () => Promise<unknown>) {
+    const buildTarget = {mode: 'private', endpoint: `wss://${host}/apiws`};
+    return {profile: {host, id: 'default'}, deps: {...dependencies(resolve), buildTarget}};
+  }
+
+  it.each(['web.teagram.io', 'server.teagram.io'])('opens no connection to an unlisted key of %s named by the build', async(host) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const {profile, deps} = buildTargetTab(host, async() => { throw new OwnServerKeyError('b'.repeat(64)); });
+
+    await bootReservedInviteAccountProfile(profile, false, deps as unknown as Parameters<typeof bootReservedInviteAccountProfile>[2]);
+
+    expect(deps.showBlocked).toHaveBeenCalledWith(host, 'Teagram.Server.OwnKeyMismatch', expect.any(Function));
+    expect(deps.setActiveContext).not.toHaveBeenCalled();
+    expect(deps.setConnectPolicy).not.toHaveBeenCalled();
+    expect(deps.startPrivateUsernameInviteHandoff).not.toHaveBeenCalled();
+    expect(deps.importApp).not.toHaveBeenCalled();
+  });
+
+  it('keeps the build target of the account tab once the key of Teagram\'s server is listed', async() => {
+    const {profile, deps} = buildTargetTab('server.teagram.io', async() => ({}));
+
+    await bootReservedInviteAccountProfile(profile, false, deps as unknown as Parameters<typeof bootReservedInviteAccountProfile>[2]);
+
+    expect(deps.resolveServerProfile).toHaveBeenCalledWith('server.teagram.io');
+    expect(deps.setActiveContext).toHaveBeenCalledWith('default', 'server.teagram.io', deps.buildTarget);
+    expect(deps.importApp).toHaveBeenCalledOnce();
+  });
+
+  it('asks no other server for its key before the account tab starts on the build target', async() => {
+    const {profile, deps} = buildTargetTab('chat.example', async() => { throw new Error('unexpected'); });
+
+    await bootReservedInviteAccountProfile(profile, false, deps as unknown as Parameters<typeof bootReservedInviteAccountProfile>[2]);
+
+    expect(deps.resolveServerProfile).not.toHaveBeenCalled();
+    expect(deps.importApp).toHaveBeenCalledOnce();
+  });
+
   const full = () => new DOMException('full', 'QuotaExceededError');
 
   it('says that the verified profile could not be kept, and goes on once it can', async() => {
