@@ -419,6 +419,18 @@ export function getServerPinState(discovered: DiscoveredServer, pin?: ServerPin)
   return pinMatches(discovered, pin) ? 'match' as const : 'mismatch' as const;
 }
 
+// A saved pin that can't be shown against the server's. It is kept, and nothing connects past it
+export class ServerPinError extends Error {
+  constructor() {
+    super('The saved server pin cannot be read');
+  }
+}
+
+function canShowPin(pin: ServerPin) {
+  return typeof pin.endpoint === 'string' && typeof pin.key_fingerprint === 'string' &&
+    /^[a-f0-9]{64}$/i.test(pin.key_fingerprint);
+}
+
 // what the browser throws when it can't keep something, as opposed to a request that did not get through
 export function isStorageError(error: unknown) {
   return error instanceof DOMException && error.name !== 'AbortError' && error.name !== 'NetworkError';
@@ -444,7 +456,7 @@ export class OwnServerKeyListError extends Error {
 export function serverFailureKey(error: unknown) {
   if(error instanceof OwnServerKeyError) return 'Teagram.Server.OwnKeyMismatch' as const;
   if(error instanceof OwnServerKeyListError) return 'Teagram.Server.LoadFailed' as const;
-  if(isStorageError(error)) return 'Teagram.Server.SaveFailed' as const;
+  if(error instanceof ServerPinError || isStorageError(error)) return 'Teagram.Server.SaveFailed' as const;
 }
 
 // `beforePin` resolves once whatever may still supersede the attempt has had its say
@@ -469,6 +481,8 @@ export async function resolveServerProfile(
       }, beforePin);
       pin = discovered.pin;
     }
+  } else if(pin && !canShowPin(pin)) {
+    throw new ServerPinError();
   }
   return {
     id: getServerProfileId(hostInput, discovered.id),

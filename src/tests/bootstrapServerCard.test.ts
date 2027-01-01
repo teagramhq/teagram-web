@@ -1,3 +1,4 @@
+import {generateKeyPairSync, webcrypto} from 'node:crypto';
 import {afterEach, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 import {OwnServerKeyError, OwnServerKeyListError, ServerUnreachableError, SERVER_CHOICE_KEY, ACTIVE_SERVER_ID_KEY, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_LOGIN_USERNAME_KEY, SERVER_READY_KEY, SERVER_PINS_KEY, SERVER_USERNAME_DRAFT_KEY} from '@config/serverSelection';
 import {CROSS_SERVER_PROFILE_CONTEXT_KEY} from '@config/serverHost';
@@ -14,9 +15,11 @@ const mocks = vi.hoisted(() => ({
   showBootDialog: vi.fn()
 }));
 
+// the module the card is given, whose error classes it tells apart
+const selection = vi.hoisted(() => ({actual: undefined as typeof import('@config/serverSelection')}));
 
 vi.mock('@config/serverSelection', async(importOriginal) => ({
-  ...await importOriginal<typeof import('@config/serverSelection')>(),
+  ...(selection.actual = await importOriginal<typeof import('@config/serverSelection')>()),
   resolveServerProfile: mocks.resolveServerProfile,
   forgetServer: mocks.forgetServer,
   writeServerPin: mocks.writeServerPin,
@@ -4944,5 +4947,31 @@ describe('a pin store that cannot be read', () => {
     expect(dependencies.probeWebSocket).not.toHaveBeenCalled();
     expect(button('Try again').disabled).toBe(false);
     expect(localStorage.getItem(SERVER_PINS_KEY)).toBe('{"chat.example":');
+  });
+
+  it('leaves "Checking" for "Try again" where one saved pin has a short fingerprint', async() => {
+    const stored = JSON.stringify({[OTHER]: {...profile(OTHER).pin, key_fingerprint: 'ab'}});
+    localStorage.setItem(SERVER_PINS_KEY, stored);
+    const key = generateKeyPairSync('rsa', {modulusLength: 2048}).publicKey.export({type: 'spki', format: 'der'});
+    vi.stubGlobal('crypto', webcrypto);
+    vi.stubGlobal('fetch', vi.fn(async() => new Response(JSON.stringify({
+      version: 1,
+      mtproto: {endpoint: `${OTHER}:443`, dc_id: 2, rsa_spki: key.toString('base64')},
+      websocket: {endpoint: `wss://${OTHER}/apiws`}
+    }))));
+    mocks.resolveServerProfile.mockImplementation(selection.actual.resolveServerProfile);
+    const {card, dependencies} = await setup();
+    await card.change();
+
+    type(hostField(), OTHER);
+    press('Next');
+
+    await vi.waitFor(() => expect(root().textContent).toContain('Could not save this server in this browser.'));
+    expect(root().textContent).not.toContain('Checking');
+    expect(button('Try again').disabled).toBe(false);
+    expect(hostField().readOnly).toBe(false);
+    expect(mocks.showBootDialog).not.toHaveBeenCalled();
+    expect(dependencies.probeWebSocket).not.toHaveBeenCalled();
+    expect(localStorage.getItem(SERVER_PINS_KEY)).toBe(stored);
   });
 });

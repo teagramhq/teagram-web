@@ -111,13 +111,18 @@ describe('reserved private username invite account profile', () => {
     expect(deps.importApp).not.toHaveBeenCalled();
   });
 
-  it('keeps the build target of the account tab once the key of Teagram\'s server is listed', async() => {
-    const {profile, deps} = buildTargetTab('server.teagram.io', async() => ({}));
+  it.each(['web.teagram.io', 'server.teagram.io'])('gives the account tab of %s the server it checked, not the key the build names', async(host) => {
+    const {server} = reservedProfile(host);
+    const {profile, deps} = buildTargetTab(host, async() => ({id: 'default', pinState: 'match', pin: server.pin, server}));
+    // the build still names the key the server had before it was changed
+    Object.assign(deps.buildTarget, {fingerprint: 'retired'});
+    Object.assign(server.target, {fingerprint: 'listed'});
 
     await bootReservedInviteAccountProfile(profile, false, deps as unknown as Parameters<typeof bootReservedInviteAccountProfile>[2]);
 
-    expect(deps.resolveServerProfile).toHaveBeenCalledWith('server.teagram.io');
-    expect(deps.setActiveContext).toHaveBeenCalledWith('default', 'server.teagram.io', deps.buildTarget);
+    expect(deps.resolveServerProfile).toHaveBeenCalledWith(host);
+    expect(deps.setActiveContext).toHaveBeenCalledWith('default', host, server.target, server);
+    expect(deps.setConnectPolicy).toHaveBeenCalledWith(host, server.target, true);
     expect(deps.importApp).toHaveBeenCalledOnce();
   });
 
@@ -127,6 +132,8 @@ describe('reserved private username invite account profile', () => {
     await bootReservedInviteAccountProfile(profile, false, deps as unknown as Parameters<typeof bootReservedInviteAccountProfile>[2]);
 
     expect(deps.resolveServerProfile).not.toHaveBeenCalled();
+    expect(deps.setActiveContext).toHaveBeenCalledWith('default', 'chat.example', deps.buildTarget, undefined);
+    expect(deps.setConnectPolicy).toHaveBeenCalledWith('chat.example', deps.buildTarget, true);
     expect(deps.importApp).toHaveBeenCalledOnce();
   });
 

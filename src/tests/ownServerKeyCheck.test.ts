@@ -13,6 +13,7 @@ import {
   updateServerPins,
   validateDiscoveryDocument
 } from '@config/serverSelection';
+import {discoveryErrorKey, lockedServerErrorKey} from '@config/serverFailureKeys';
 import {matchingGuestRecords} from '@lib/guestAccountRecords';
 import {getActiveGuestServerIdentity} from '@lib/guestAccountIdentity';
 
@@ -206,6 +207,23 @@ it.each([
   expect(localStorage.getItem(SERVER_PINS_KEY)).toBe(stored);
   expect(log).toHaveBeenCalledWith('Could not read the saved server pins', expect.any(Error));
   log.mockRestore();
+});
+
+// the store parses, so only the one pin in it is at fault
+it.each<[string, unknown]>([
+  ['a short key fingerprint', {host: 'chat.example', endpoint: 'wss://chat.example:2443/apiws', dc_id: 2, key_fingerprint: 'ab'}],
+  ['no endpoint', {host: 'chat.example', dc_id: 2, key_fingerprint: 'a'.repeat(64)}],
+  ['no fields', 'chat.example']
+])('keeps a saved pin with %s, and says that it cannot be used', async(_name, pin) => {
+  const stored = JSON.stringify({'chat.example': pin});
+  localStorage.setItem(SERVER_PINS_KEY, stored);
+
+  const error = await resolveServerProfile('chat.example', serve('chat.example', current))
+  .then(() => undefined as unknown, (reason: unknown) => reason);
+
+  expect(discoveryErrorKey('chat.example', error)).toBe('Teagram.Server.SaveFailed');
+  expect(lockedServerErrorKey('chat.example', error)).toBe('Teagram.Server.SaveFailed');
+  expect(localStorage.getItem(SERVER_PINS_KEY)).toBe(stored);
 });
 
 it.each([

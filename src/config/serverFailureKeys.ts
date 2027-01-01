@@ -1,11 +1,14 @@
 // What a card says about a server that could not be checked. Loaded with a card, never at startup
-import {isOwnServerHost, serverFailureKey, ServerUnreachableError} from '@config/serverSelection';
+import {isOwnServerHost, serverFailureKey, ServerPinError, ServerUnreachableError} from '@config/serverSelection';
 import type {BootShellString} from '@config/bootShell';
 
 export function discoveryErrorKey(host: string, error: unknown): BootShellString {
   const failure = serverFailureKey(error);
-  // only discovery of Teagram's own server writes its pin, which the browser can refuse
-  if(failure && (failure !== 'Teagram.Server.SaveFailed' || isOwnServerHost(host))) return failure;
+  // only discovery of Teagram's own server writes its pin, which the browser can refuse. Another's
+  // saved pin is only read, and may be unreadable
+  if(failure && (failure !== 'Teagram.Server.SaveFailed' || isOwnServerHost(host) || error instanceof ServerPinError)) {
+    return failure;
+  }
   const message = error instanceof Error ? error.message : '';
   const status = /Server discovery failed \((\d+)\)/.exec(message);
   if(status) return Number(status[1]) >= 500 ? 'Teagram.Server.Unreachable' : 'Teagram.Server.Unsupported';
