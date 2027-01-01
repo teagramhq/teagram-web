@@ -19,6 +19,7 @@ import webVersionResourcePlugin from './src/scripts/webVersionResource';
 import {assertRunnableMtprotoTarget, resolveMtprotoTarget} from './scripts/mtproto-target.mjs';
 import {createPrivateArtifactPlugin, ownServerKeysDefinition, readOwnServerKeys} from './scripts/private-artifact.mjs';
 import {STARTUP_CHUNK_GROUPS} from './scripts/startupChunkGroups';
+import {createAppChunkGroup} from './scripts/appChunkGroup';
 import watchTransformCache from './scripts/watch-transform-cache.mjs';
 import hotReloadPlugin from './scripts/hot-reload-plugin.mjs';
 import path from 'path';
@@ -408,7 +409,7 @@ const baseConfig = defineConfig({
       },
       output: {
         sourcemapIgnoreList: serverOptions.sourcemapIgnoreList,
-        codeSplitting: {groups: STARTUP_CHUNK_GROUPS}
+        codeSplitting: {groups: [...STARTUP_CHUNK_GROUPS, createAppChunkGroup(rootDir)]}
       }
     }
     // cssCodeSplit: true

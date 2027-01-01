@@ -43,8 +43,7 @@ import showStoryViewersPopup from '@components/popups/storyViewers';
 import ButtonMenuToggle from '@components/buttonMenuToggle';
 import getPeerActiveUsernames from '@appManagers/utils/peers/getPeerActiveUsernames';
 import {copyTextToClipboard} from '@helpers/clipboard';
-import type {openPeerStories} from '@components/stories/openPeerStories';
-import openWithRetry from '@components/openWithRetry';
+import {createStoriesViewerWithPeer} from '@components/stories/lazyViewer';
 import {hideToast, toastNew} from '@components/toast';
 import confirmReactionQueued from '@components/stories/confirmReactionQueued';
 import debounce from '@helpers/schedulers/debounce';
@@ -121,7 +120,6 @@ import getAudioTitles from '@appManagers/utils/docs/getAudioTitles';
 import type {MyDocument} from '@appManagers/appDocsManager';
 import A11yButton from '@components/a11yButton';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
-import {hotListen} from '@helpers/hotModule';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import createSubmenuTrigger from '@components/createSubmenuTrigger';
 import {ButtonMenuItemOptionsVerifiable, ButtonMenuSync, setButtonMenuItemDisabled} from '@components/buttonMenu';
@@ -145,12 +143,12 @@ const STORIES_PRESERVE_HIDDEN = 2;
 const STORIES_PRELOAD = 3;
 const STORY_REPOST_ICON: Icon = 'storyrepost';
 const STORY_MENU_PADDING = 8;
-let CHANGELOG_PEER_ID = SERVICE_PEER_ID;
 
-hotListen(import.meta.hot, rootScope, 'app_config', (appConfig) => {
-  const userId = appConfig.stories_changelog_user_id;
-  CHANGELOG_PEER_ID = userId ? userId.toPeerId(false) : SERVICE_PEER_ID;
-});
+// * read when asked: the viewer can load after the config has arrived
+const getChangelogPeerId = () => {
+  const userId = useAppConfig()?.stories_changelog_user_id;
+  return userId ? userId.toPeerId(false) : SERVICE_PEER_ID;
+};
 
 const x = new OverlayClickHandler(undefined, true);
 
@@ -1757,7 +1755,7 @@ const Stories = (props: {
         middleware,
         textColor: 'white',
         loadPromises,
-        passMaskedLinks: CHANGELOG_PEER_ID === peerId
+        passMaskedLinks: getChangelogPeerId() === peerId
       };
     };
 
@@ -2578,7 +2576,7 @@ const Stories = (props: {
   };
 
   // * a user's story is answered at once; a group's as its full chat says, which may come later
-  const isChangelog = props.state.peerId === CHANGELOG_PEER_ID;
+  const isChangelog = props.state.peerId === getChangelogPeerId();
   const [replyMode, setReplyMode] = createSignal<StoryReplyMode>(
     isMe || isChangelog ? 'none' : (props.state.peerId.isUser() ? 'reply' : undefined)
   );
@@ -2731,7 +2729,7 @@ const Stories = (props: {
 
   const isPeerArchived = async(visible: boolean) => {
     const peerId = props.state.peerId;
-    if(peerId === rootScope.myId || peerId === CHANGELOG_PEER_ID) {
+    if(peerId === rootScope.myId || peerId === getChangelogPeerId()) {
       return false;
     }
 
@@ -3024,7 +3022,7 @@ const Stories = (props: {
       verify: () => props.state.peerId.isUser()
     }, ...createStoriesNotifyMuteButtons(
       () => props.state.peerId,
-      () => isOthersStory() && props.state.peerId !== CHANGELOG_PEER_ID
+      () => isOthersStory() && props.state.peerId !== getChangelogPeerId()
     ), {
       icon: 'archive',
       text: 'ArchivePeerStories',
@@ -3111,7 +3109,7 @@ const Stories = (props: {
         const onAnyPopupClose = bindOnAnyPopupClose(wasPlaying);
         showStoryReport(props.state.peerId, [currentStory().id], onAnyPopupClose);
       },
-      verify: () => !(story as StoryItem.storyItem).pFlags?.out && props.state.peerId !== CHANGELOG_PEER_ID
+      verify: () => !(story as StoryItem.storyItem).pFlags?.out && props.state.peerId !== getChangelogPeerId()
       // separator: true
     }, ...containedPacksButtons],
     direction: 'bottom-left',
@@ -4603,20 +4601,6 @@ export const createStoriesViewerWithStory = (
     }],
     index: 0
   });
-};
-
-export const createStoriesViewerWithPeer = (props: Parameters<typeof openPeerStories>[0], source?: 'notification') => {
-  const session = getAccountSession();
-  const {appStoriesManager} = bindManagersToSession(rootScope.managers);
-  const canOpen = () => !isSessionLeaving(session);
-  const open = async() => {
-    const {openPeerStories} = await import('./openPeerStories');
-    return canOpen() && openPeerStories(props, appStoriesManager, {
-      canOpen, createStoriesViewer, createStoriesViewerWithStory, toastNew
-    });
-  };
-  // Notification delivery owns retries and revalidates the recipient on each attempt.
-  return source === 'notification' ? open() : openWithRetry(open, console.error, canOpen);
 };
 
 // export const openStories = (target?: Parameters<typeof StoriesViewer>[0]['target'], onExit?: () => void) => {

@@ -4,7 +4,7 @@ import {AppImManager} from '@lib/appImManager';
 import rootScope from '@lib/rootScope';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import {setAccountSwitchingTo} from '@lib/accounts/getCurrentAccount';
-import * as viewer from '@components/stories/viewer';
+import * as viewer from '@components/stories/lazyViewer';
 
 const mount = vi.hoisted(() => vi.fn());
 const toast = vi.hoisted(() => vi.fn());

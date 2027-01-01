@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  CHAT_LIST_MERGED_CEILING,
-  SCROLL_BACK_MERGED_BUNDLE_CEILING,
   COLD_CHAT_LIST_REPEATS,
   evaluatePairedDifferences,
   evaluatePerformance,
@@ -457,103 +455,34 @@ test('scale ratio gate preserves 15 percent tolerance when base is already above
   assert.ok(beyondResult.blockingFailures.some((failure) => failure.startsWith('100x/1x chatOpen:')));
 });
 
-test('the 100x/1x chatOpen ratio is report-only while the head 100x open is no slower than base', () => {
+test('the 100x/1x chatOpen ratio blocks even when the head 100x open is no slower than base', () => {
   const base = scaleVariants({'1x': {chatOpen: {ms: 110}}, '100x': {chatOpen: {ms: 150}}});
-  const faster = scaleVariants({'1x': {chatOpen: {ms: 46}}, '100x': {chatOpen: {ms: 120}}});
-  const equal = scaleVariants({'1x': {chatOpen: {ms: 46}}, '100x': {chatOpen: {ms: 150}}});
-
-  for(const head of [faster, equal]) {
-    const result = evaluatePerformance(report({base, head}));
-    assert.equal(result.blockingFailures.some((failure) => failure.startsWith('100x/1x chatOpen:')), false);
-    assert.ok(result.reportOnlyFailures.some((finding) => finding.startsWith('100x/1x chatOpen:') && finding.includes('MAIN-5118')));
-  }
-});
-
-test('the 100x/1x chatOpen ratio blocks when the head 100x open is slower than base', () => {
-  const base = scaleVariants({'1x': {chatOpen: {ms: 110}}, '100x': {chatOpen: {ms: 150}}});
-  const slower = scaleVariants({'1x': {chatOpen: {ms: 46}}, '100x': {chatOpen: {ms: 160}}});
-  const result = evaluatePerformance(report({base, head: slower}));
+  const head = scaleVariants({'1x': {chatOpen: {ms: 46}}, '100x': {chatOpen: {ms: 150}}});
+  const result = evaluatePerformance(report({base, head}));
 
   assert.ok(result.blockingFailures.some((failure) => failure.startsWith('100x/1x chatOpen:')));
   assert.equal(result.reportOnlyFailures.some((finding) => finding.startsWith('100x/1x chatOpen:')), false);
 });
 
-test('the chatOpen exemption covers only chatOpen: other scale ratios still block when the head 100x is no slower', () => {
-  const base = scaleVariants({'1x': {contactsList: {ms: 100}}, '100x': {contactsList: {ms: 120}}});
-  const head = scaleVariants({'1x': {contactsList: {ms: 50}}, '100x': {contactsList: {ms: 100}}});
-  const result = evaluatePerformance(report({base, head}));
+test('chat-list requests and bytes, and scroll bytes, have no fixed ceiling above the base commit', () => {
+  const base = scaleVariants({'1x': {
+    coldChatList: {requests: 55, rpcCallCount: 0, bundleBytes: 4_484_106},
+    scrollBack2k: {bundleBytes: 32_704}
+  }});
+  const head = scaleVariants({'1x': {
+    coldChatList: {requests: 56, rpcCallCount: 0, bundleBytes: 4_484_107},
+    scrollBack2k: {bundleBytes: 36_295}
+  }});
+  const {blockingFailures} = evaluatePerformance(report({base, head}));
 
-  assert.ok(result.blockingFailures.some((failure) => failure.startsWith('100x/1x contactsList:')));
-  assert.equal(result.reportOnlyFailures.some((finding) => finding.startsWith('100x/1x contactsList:')), false);
-});
-
-test('the merged chat-list values pass and growth past them fails, until MAIN-5118 brings them back', () => {
-  const base = scaleVariants({'1x': {coldChatList: {requests: 55, rpcCallCount: 0, bundleBytes: 4_484_106}}});
-  const merged = scaleVariants({'1x': {coldChatList: {requests: CHAT_LIST_MERGED_CEILING.requests, rpcCallCount: 0, bundleBytes: CHAT_LIST_MERGED_CEILING.bundleBytes}}});
-  const result = evaluatePerformance(report({base, head: merged}));
-  assert.equal(result.blockingFailures.filter((failure) => failure.startsWith('1x coldChatList:')).length, 0);
-  assert.ok(result.reportOnlyFailures.some((finding) => finding.includes('merged re-baseline')));
-
-  const past = scaleVariants({'1x': {coldChatList: {requests: CHAT_LIST_MERGED_CEILING.requests + 1, rpcCallCount: 0, bundleBytes: CHAT_LIST_MERGED_CEILING.bundleBytes}}});
-  assert.equal(evaluatePerformance(report({base, head: past})).blockingFailures.filter((failure) => failure.startsWith('1x coldChatList:') && failure.includes('requests')).length, 1);
-});
-
-test('the latest chat-list build stays within the approved merged cap', () => {
-  const measuredBundleBytes = 4_879_001;
-  assert.equal(CHAT_LIST_MERGED_CEILING.bundleBytes, measuredBundleBytes);
-  assert.ok(CHAT_LIST_MERGED_CEILING.bundleBytes <= 4_880_000);
-  const base = scaleVariants(Object.fromEntries(SCALES.map((scale) => [scale, {
-    coldChatList: {requests: 55, rpcCallCount: 0, bundleBytes: 4_484_370},
-    warmChatList: {requests: 55, rpcCallCount: 0, bundleBytes: 4_484_370}
-  }])));
-  const {requests} = CHAT_LIST_MERGED_CEILING;
-  const head = scaleVariants(Object.fromEntries(SCALES.map((scale) => [scale, {
-    coldChatList: {requests, rpcCallCount: 0, bundleBytes: measuredBundleBytes},
-    warmChatList: {requests, rpcCallCount: 0, bundleBytes: measuredBundleBytes}
-  }])));
-  const result = evaluatePerformance(report({base, head}));
-
-  for(const scale of SCALES) {
-    for(const scenario of ['coldChatList', 'warmChatList']) {
-      assert.equal(result.blockingFailures.filter((failure) => failure.startsWith(`${scale} ${scenario}:`)).length, 0);
-    }
-  }
-  assert.ok(result.reportOnlyFailures.some((finding) => finding.startsWith('1x coldChatList:') && finding.includes('merged re-baseline')));
-});
-
-test('chat-list bundle growth beyond the final CI build measurement blocks', () => {
-  const base = scaleVariants(Object.fromEntries(SCALES.map((scale) => [scale, {
-    coldChatList: {requests: 55, rpcCallCount: 0, bundleBytes: 4_484_370},
-    warmChatList: {requests: 55, rpcCallCount: 0, bundleBytes: 4_484_370}
-  }])));
-  const {requests, bundleBytes} = CHAT_LIST_MERGED_CEILING;
-  const overMeasuredBuild = scaleVariants(Object.fromEntries(SCALES.map((scale) => [scale, {
-    coldChatList: {requests, rpcCallCount: 0, bundleBytes: bundleBytes + 1},
-    warmChatList: {requests, rpcCallCount: 0, bundleBytes: bundleBytes + 1}
-  }])));
-  const result = evaluatePerformance(report({base, head: overMeasuredBuild}));
-
-  for(const scale of SCALES) {
-    for(const scenario of ['coldChatList', 'warmChatList']) {
-      assert.ok(result.blockingFailures.some((failure) => failure.startsWith(`${scale} ${scenario}:`) && failure.includes('bundle grew')));
-    }
+  for(const expected of ['1x coldChatList: requests increased', '1x coldChatList: bundleBytes increased', '1x scrollBack2k: bundle grew']) {
+    assert.ok(blockingFailures.some((failure) => failure.startsWith(expected)), expected);
   }
 });
 
-test('the merged scroll bundle passes its re-baseline, and growth past it fails', () => {
-  const base = scaleVariants({'1x': {scrollBack2k: {bundleBytes: 32_704}}});
-  const merged = scaleVariants({'1x': {scrollBack2k: {bundleBytes: SCROLL_BACK_MERGED_BUNDLE_CEILING.bundleBytes}}});
-  const result = evaluatePerformance(report({base, head: merged}));
-  assert.equal(result.blockingFailures.filter((failure) => failure.startsWith('1x scrollBack2k:')).length, 0);
-  assert.ok(result.reportOnlyFailures.some((finding) => finding.startsWith('1x scrollBack2k:') && finding.includes('merged re-baseline')));
-
-  const past = scaleVariants({'1x': {scrollBack2k: {bundleBytes: SCROLL_BACK_MERGED_BUNDLE_CEILING.bundleBytes + 1}}});
-  assert.ok(evaluatePerformance(report({base, head: past})).blockingFailures.some((failure) => failure.startsWith('1x scrollBack2k:') && failure.includes('over 2%')));
-});
-
-test('startup deterministic request, RPC, and bundle checks remain blocking past the merged ceiling', () => {
+test('startup deterministic request, RPC, and bundle checks remain blocking', () => {
   const base = scaleVariants({'1x': {coldChatList: {requests: 12, rpcCallCount: 0, bundleBytes: 100_000}}});
-  const head = scaleVariants({'1x': {coldChatList: {requests: CHAT_LIST_MERGED_CEILING.requests + 1, rpcCallCount: 1, bundleBytes: CHAT_LIST_MERGED_CEILING.bundleBytes + 1}}});
+  const head = scaleVariants({'1x': {coldChatList: {requests: 13, rpcCallCount: 1, bundleBytes: 102_001}}});
   const result = evaluatePerformance(report({base, head}));
 
   for(const field of ['requests', 'rpcCallCount', 'bundle']) {
@@ -564,13 +493,11 @@ test('startup deterministic request, RPC, and bundle checks remain blocking past
 const ALLOWANCE = {bytes: 1_200, reason: 'startup cost of a feature', issue: 'MAIN-4542'};
 
 test('a granted startup allowance covers chat-list bundle bytes only', () => {
-  // * base at the merged ceiling, so the ceiling does not bind and only the allowance is measured
-  const {requests, bundleBytes} = CHAT_LIST_MERGED_CEILING;
-  const base = scaleVariants({'1x': {coldChatList: {requests, rpcCallCount: 0, bundleBytes}}});
-  const grown = scaleVariants({'1x': {coldChatList: {requests, rpcCallCount: 0, bundleBytes: bundleBytes + 1_200}}});
-  const overAllowance = scaleVariants({'1x': {coldChatList: {requests, rpcCallCount: 0, bundleBytes: bundleBytes + 1_201}}});
-  const moreRequests = scaleVariants({'1x': {coldChatList: {requests: requests + 1, rpcCallCount: 0, bundleBytes: bundleBytes + 1_200}}});
-  const moreRpc = scaleVariants({'1x': {coldChatList: {requests, rpcCallCount: 1, bundleBytes: bundleBytes + 1_200}}});
+  const base = scaleVariants({'1x': {coldChatList: {requests: 12, rpcCallCount: 0, bundleBytes: 100_000}}});
+  const grown = scaleVariants({'1x': {coldChatList: {requests: 12, rpcCallCount: 0, bundleBytes: 101_200}}});
+  const overAllowance = scaleVariants({'1x': {coldChatList: {requests: 12, rpcCallCount: 0, bundleBytes: 101_201}}});
+  const moreRequests = scaleVariants({'1x': {coldChatList: {requests: 13, rpcCallCount: 0, bundleBytes: 101_200}}});
+  const moreRpc = scaleVariants({'1x': {coldChatList: {requests: 12, rpcCallCount: 1, bundleBytes: 101_200}}});
   const withAllowance = (head) => evaluatePerformance({...report({base, head}), startupBytesAllowance: ALLOWANCE.bytes});
   const startupFailures = (result, field) => result.blockingFailures.filter((failure) => failure.startsWith('1x coldChatList:') && failure.includes(field));
 
@@ -596,9 +523,8 @@ test('the startup allowance is capped and only counts entries the base commit la
 });
 
 test('the evaluation ignores an allowance above the cap', () => {
-  const {requests, bundleBytes} = CHAT_LIST_MERGED_CEILING;
-  const base = scaleVariants({'1x': {coldChatList: {requests, rpcCallCount: 0, bundleBytes}}});
-  const head = scaleVariants({'1x': {coldChatList: {requests, rpcCallCount: 0, bundleBytes: bundleBytes + STARTUP_BYTES_ALLOWANCE_MAX + 1}}});
+  const base = scaleVariants({'1x': {coldChatList: {requests: 12, rpcCallCount: 0, bundleBytes: 100_000}}});
+  const head = scaleVariants({'1x': {coldChatList: {requests: 12, rpcCallCount: 0, bundleBytes: 100_000 + STARTUP_BYTES_ALLOWANCE_MAX + 1}}});
   const result = evaluatePerformance({...report({base, head}), startupBytesAllowance: STARTUP_BYTES_ALLOWANCE_MAX + 1});
 
   assert.ok(result.blockingFailures.some((failure) => failure.startsWith('1x coldChatList:') && failure.includes('bundleBytes increased')));

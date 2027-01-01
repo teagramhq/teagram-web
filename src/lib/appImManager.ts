@@ -118,7 +118,7 @@ import {hasCrossServerProfileContext} from '@config/serverHost';
 import {handleFragmentLinkLoad, loadFragmentLinks} from '@helpers/loadFragmentLinks';
 import {isPrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
-import {createStoriesViewerWithPeer} from '@components/stories/viewer';
+import {createStoriesViewerWithPeer} from '@components/stories/lazyViewer';
 import type {CustomEmojiRendererElement} from '@lib/customEmoji/renderer';
 import type {ChatInviteJoinWebView} from '@appManagers/appChatsManager';
 import type {FragmentRouteHost} from '@lib/fragmentLinkOpen';
