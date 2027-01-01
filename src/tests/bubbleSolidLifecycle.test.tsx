@@ -398,7 +398,7 @@ test('says once that the post of a private link is not there', async() => {
 // * such an opening must not wait on a read of an earlier try, which may be waiting out its retries
 test.each([true, undefined])('reads the history that opens a chat anew only when asked to (%s)', async(fresh) => {
   const {harness, chat} = makeMountableSetPeerHarness();
-  const getHistory = vi.fn((_options: {overwrite?: boolean}) => new Promise<never>(() => {}));
+  const getHistory = vi.fn((_options: {fresh?: boolean}) => new Promise<never>(() => {}));
   delete harness.getHistory1;
   harness.managers.acknowledged.appMessagesManager = {getHistory};
   chat.requestHistoryOptionsPart = {peerId};
@@ -406,7 +406,7 @@ test.each([true, undefined])('reads the history that opens a chat anew only when
   harness.setPeer({peerId, lastMsgId: 2, fresh, samePeer: false, sameSearch: false}).catch(() => {});
   await vi.waitFor(() => expect(getHistory).toHaveBeenCalled());
 
-  expect(getHistory.mock.calls[0][0].overwrite).toBe(fresh);
+  expect(getHistory.mock.calls[0][0].fresh).toBe(fresh);
 });
 
 test('prefetches read cursor and ephemeral history before the opening chat renders bubbles', async() => {

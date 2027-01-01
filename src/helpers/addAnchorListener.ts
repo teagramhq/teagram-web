@@ -15,6 +15,7 @@ type InternalLinkAnchorType =
   | 'im'
   | 'resolve'
   | 'privatepost'
+  | 'fragmentPost'
   | 'voicechat'
   | 'call'
   | 'joinchat'

@@ -13686,7 +13686,7 @@ export default class ChatBubbles {
     });
   };
 
-  public requestHistory(offsetId: number | FullMid, limit: number, backLimit: number, overwrite?: boolean): Promise<AckedResult<LocalHistoryResult>>  {
+  public requestHistory(offsetId: number | FullMid, limit: number, backLimit: number, fresh?: boolean): Promise<AckedResult<LocalHistoryResult>>  {
     // * the page `prefetchOpenHistory` already asked for in this peer change
     const prefetch = this.historyPrefetch;
     if(prefetch?.tempId === this.setPeerTempId && prefetch.maxId === offsetId && prefetch.loadCount === limit && prefetch.backLimit === backLimit) {
@@ -13750,7 +13750,7 @@ export default class ChatBubbles {
         offsetId,
         limit,
         backLimit,
-        overwrite
+        fresh
       });
     } else if(this.chat.type === ChatType.Pinned) {
       return this.managers.acknowledged.appMessagesManager.getHistory({
@@ -14882,13 +14882,13 @@ export default class ChatBubbles {
     }
   }
 
-  public getHistory1(maxId?: FullMid, reverse?: boolean, isBackLimit?: boolean, additionalFullMid?: FullMid, justLoad?: boolean, overwrite?: boolean) {
+  public getHistory1(maxId?: FullMid, reverse?: boolean, isBackLimit?: boolean, additionalFullMid?: FullMid, justLoad?: boolean, fresh?: boolean) {
     const peerId = this.peerId;
     const middleware = this.getMiddleware(justLoad ? undefined : () => {
       return (reverse ? this.getHistoryTopPromise : this.getHistoryBottomPromise) === waitPromise;
     });
 
-    const result = this.getHistory(maxId, reverse, isBackLimit, additionalFullMid, justLoad, middleware, overwrite);
+    const result = this.getHistory(maxId, reverse, isBackLimit, additionalFullMid, justLoad, middleware, fresh);
     const waitPromise = result.then((res) => res && (res.waitPromise || res.promise));
 
     (reverse ? this.getHistoryTopPromise = waitPromise : this.getHistoryBottomPromise = waitPromise);
@@ -14952,7 +14952,7 @@ export default class ChatBubbles {
     additionalFullMid?: FullMid,
     justLoad = false,
     middleware?: () => boolean,
-    overwrite?: boolean
+    fresh?: boolean
   ): Promise<{cached: boolean, promise: Promise<void>, waitPromise: Promise<any>}> {
     const peerId = this.peerId;
     const prioritizeFirstPaint = this.isFirstLoad && reverse && !isBackLimit && this.chat.type === ChatType.Chat;
@@ -14963,7 +14963,7 @@ export default class ChatBubbles {
     /* const result = additionMsgID ?
       {history: [additionMsgID]} :
       appMessagesManager.getHistory(this.peerId, maxId, loadCount, backLimit); */
-    let result: AckedResult<MyHistoryResult> = await this.requestHistory(maxId, loadCount, backLimit, overwrite) as any;
+    let result: AckedResult<MyHistoryResult> = await this.requestHistory(maxId, loadCount, backLimit, fresh) as any;
     let resultPromise: typeof result['result'];
     const deferredHistoryPromises: Promise<void>[] = [];
 

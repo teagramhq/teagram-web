@@ -232,7 +232,7 @@ export type ChatSetPeerOptions = {
   waitForRender?: boolean,
   /** the caller reports a failed opening itself, so the chat shows no toast of its own for it */
   quiet?: boolean,
-  /** the history that opens the chat is read anew, see `RequestHistoryOptions.overwrite` */
+  /** the history that opens the chat is read anew, see `RequestHistoryOptions.fresh` */
   fresh?: boolean,
   /** whether the caller has given the opening up meanwhile: nothing opens then. Told where it would open */
   dropped?: (to: {peerId: PeerId, threadId?: number}) => boolean,
@@ -2023,7 +2023,13 @@ export class AppImManager extends EventListenerBase<{
   public linkAskedAt: number;
 
   /** the closing of a chat that a given-up link left behind: the app's own move, not the user's */
-  public linkCleanup: Promise<unknown>;
+  public linkCleanup: {
+    done?: Promise<unknown>,
+    // * the chats the closing can leave on screen: the one it closes and the one it goes back to
+    peers: PeerId[],
+    // * the address a newer link came in by, which is not the closing's to take
+    address?: string
+  };
 
   /**
    * Opens a link once its code is there. The link's account, place and 15 seconds are taken here, so that
@@ -2043,11 +2049,18 @@ export class AppImManager extends EventListenerBase<{
     // * a newer link takes this one's place, one that changes no chat too
     let outdated: boolean;
     onNextLink.push(() => outdated = true);
+    // * what the start took to check a link in the address, before the app was there, was its time too
+    const runtime = globalThis as {__TEAGRAM_LINK_SPENT__?: number};
+    const spent = address && runtime.__TEAGRAM_LINK_SPENT__ || 0;
+    if(address) delete runtime.__TEAGRAM_LINK_SPENT__;
     // * an earlier load of the same link hands its time on
-    const askedAt = this.linkAskedAt || Date.now();
+    const askedAt = this.linkAskedAt || Date.now() - spent;
     const left = () => outdated || isSessionLeaving(session) || this.chat !== chat || change() !== was;
     // * the closing under way moves the app and takes the address: the link waits for it, and starts from there
-    const ready = this.linkCleanup ? Promise.all([load, this.linkCleanup.then(() => {
+    const cleanup = this.linkCleanup;
+    const ready = cleanup ? Promise.all([load, cleanup.done.then(() => {
+      // * a chat chosen meanwhile is the user's own move
+      if(this.chat.peerId && !cleanup.peers.includes(this.chat.peerId)) outdated = true;
       mark();
       if(address && !outdated && !isSessionLeaving(session)) appNavigationController.overrideHash(address);
     })]).then(([loaded]) => loaded) : load;
@@ -3493,6 +3506,9 @@ export class AppImManager extends EventListenerBase<{
   };
 
   private overrideHash(peerId?: PeerId) {
+    const cleanup = this.linkCleanup;
+    if(cleanup?.address && location.hash === cleanup.address && (!peerId || cleanup.peers.includes(peerId))) return;
+
     let str: string;
     if(peerId) {
       const username = untrack(() => getPeerActiveUsernames(usePeer(peerId))[0]);
@@ -3846,7 +3862,8 @@ export class AppImManager extends EventListenerBase<{
       const result = await chat.setPeer(options as any as Parameters<Chat['setPeer']>[0]);
 
       if(peerId) {
-        const current = () => !isSessionLeaving(session) && this.chat === chat;
+        // * a link given up leaves the only chat of a narrow screen in place, behind the chat list
+        const current = () => !isSessionLeaving(session) && this.chat === chat && !options.dropped?.(options as typeof options & {peerId: PeerId});
         // A cold chat can show its loading UI immediately. Delivery still waits for the render.
         const visible = Promise.all([result?.cached && result.promise, this.appChatBackground.getReadyPromise()]).then(async() => {
           await pause(0);

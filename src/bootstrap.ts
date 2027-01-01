@@ -30,6 +30,7 @@ import type {FormatterArguments, LangPackKey} from '@lib/langPack';
 import {i18n} from '@lib/langPack';
 import {setActiveServerContext as setActiveContext} from '@config/activeServer';
 import focusWhenSettled from '@helpers/dom/focusWhenSettled';
+import pause from '@helpers/schedulers/pause';
 
 import styles from '@/pages/authFlow.module.scss';
 import '@/materialize.scss';
@@ -1055,20 +1056,34 @@ async function boot() {
     capturedFragment?.startsWith('#~') ? capturedFragment : undefined;
   let rejectedStartupFragment = false;
   if(startupFragment) {
-    const {clearIfCurrent, isDefaultServerV1Invite, validateStartupFragment} = await import('@helpers/validateFragmentLink');
-    keepDefaultInviteInDocument = await isDefaultServerV1Invite(capturedFragment || '');
-    const validation = validateStartupFragment(startupFragment, config, pageHost);
-    const valid = await validation;
-    rejectedStartupFragment = !valid;
-    await clearIfCurrent(startupFragment, Promise.resolve(valid));
-    // A rejected fragment never auto-connects to a saved custom server; the default server keeps its normal startup.
-    // Rejected links follow the same configured or unconfigured startup as an empty hash.
-    if(valid && !deferredPrivateInviteAccountHandoff &&
-      (location.hash === startupFragment || capturedFragment === startupFragment)) {
-      const {routeHostedStartupFragment} = await import('@lib/crossServerFragmentBoot');
-      await routeHostedStartupFragment(startupFragment, DEFAULT_SERVER_HOST, (fragment) =>
-        routeCrossServerFragmentFromBootstrap(fragment, fragment === capturedFragment)
-      );
+    const check = async() => {
+      const {clearIfCurrent, isDefaultServerV1Invite, validateStartupFragment} = await import('@helpers/validateFragmentLink');
+      keepDefaultInviteInDocument = await isDefaultServerV1Invite(capturedFragment || '');
+      const validation = validateStartupFragment(startupFragment, config, pageHost);
+      const valid = await validation;
+      rejectedStartupFragment = !valid;
+      await clearIfCurrent(startupFragment, Promise.resolve(valid));
+      // A rejected fragment never auto-connects to a saved custom server; the default server keeps its normal startup.
+      // Rejected links follow the same configured or unconfigured startup as an empty hash.
+      if(valid && !deferredPrivateInviteAccountHandoff &&
+        (location.hash === startupFragment || capturedFragment === startupFragment)) {
+        const {routeHostedStartupFragment} = await import('@lib/crossServerFragmentBoot');
+        await routeHostedStartupFragment(startupFragment, DEFAULT_SERVER_HOST, (fragment) =>
+          routeCrossServerFragmentFromBootstrap(fragment, fragment === capturedFragment)
+        );
+      }
+    };
+
+    // * a private post of this server (type 3, no host) has 15 seconds from the link, and these checks are part
+    // * of them: one that stalls or fails does not hold the start past them
+    if(/^#~Q[w-z0-9_-]/.test(startupFragment)) {
+      const from = Date.now();
+      // * until checked it counts as rejected for the choice of server, and it stays in the address
+      rejectedStartupFragment = true;
+      await Promise.race([check(), pause(10000)]).catch((error) => console.error('Could not check the link', error));
+      (globalThis as {__TEAGRAM_LINK_SPENT__?: number}).__TEAGRAM_LINK_SPENT__ = Date.now() - from;
+    } else {
+      await check();
     }
   }
 

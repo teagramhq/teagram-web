@@ -14,8 +14,11 @@ import {setCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import {openPrivatePostLink} from '@lib/openPrivatePostLink';
 import {CROSS_SERVER_PROFILE_CONTEXT_KEY} from '@config/serverHost';
 import * as code from '@lib/fragmentLinkOpen';
+import * as fragmentLinks from '@lib/fragmentLinks';
 import appNavigationController from '@components/appNavigationController';
 import appSidebarRight from '@components/sidebarRight';
+import wrapRichText from '@lib/richTextProcessor/wrapRichText';
+import mediaSizes from '@helpers/mediaSizes';
 
 /** What opening a private post link relies on in the chat list's storage, the chat and the link processor */
 
@@ -101,6 +104,36 @@ it.each([[true, 0], [false, 1]])('opens nothing for a caller that has given up: 
 
   expect(ask).toHaveBeenCalledWith(expect.objectContaining({peerId: -42}));
   expect(manager.setPeer).toHaveBeenCalledTimes(opened);
+});
+
+// * the only chat of a narrow screen stays as it was when its link is given up
+it.each([
+  ['while the background gets ready', 'background', [0, 0]],
+  ['between the two changes of screen', 'tab', [1, 0]]
+])('shows no chat for a caller that gives up %s', async(_, when, changes) => {
+  const background = deferredPromise<void>();
+  const chat = {setPeer: async() => ({cached: false, promise: Promise.resolve()})};
+  let given = false;
+  const manager = Object.assign(Object.create(AppImManager.prototype), {
+    chats: [chat],
+    managers: {},
+    appChatBackground: {getReadyPromise: () => background},
+    getPeerMigratedTo: async(): Promise<void> => undefined,
+    isSamePeer: () => false,
+    selectTab: vi.fn(() => {
+      if(when === 'tab') given = true;
+    }),
+    chatsSelectTab: vi.fn(),
+    log: Object.assign(vi.fn(), {error: vi.fn()})
+  }) as any;
+
+  const shown = manager.setPeer({peerId: -42 as PeerId, waitForRender: true, dropped: () => given});
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  if(when === 'background') given = true;
+  background.resolve();
+  await shown;
+
+  expect([manager.selectTab.mock.calls.length, manager.chatsSelectTab.mock.calls.length]).toEqual(changes);
 });
 
 it('does not replay a jump that waited for the chat to open once its link has been given up', async() => {
@@ -308,6 +341,22 @@ describe('a private post link whose code is still loading', () => {
       expect(mocks.toastNew.mock.calls).toEqual(general);
     });
 
+    // * the checks made before the app was loaded are part of the link's time
+    it('counts what the start took for the link before the app', async() => {
+      (globalThis as any).__TEAGRAM_LINK_SPENT__ = 10_000;
+      ask();
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(mocks.toastNew).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(mocks.toastNew.mock.calls).toEqual(general);
+
+      // * only the link the start was made for
+      mocks.toastNew.mockClear();
+      ask(encodeFragmentLink({type: 3, channelId: BigInt(42), messageId: BigInt(3)}));
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(mocks.toastNew).not.toHaveBeenCalled();
+    });
+
     // * a tab opened for a linked server looks up first whether it may route the link
     describe('and holds a linked server\'s profile', () => {
       let lookup: ReturnType<typeof deferredPromise<void>>;
@@ -486,7 +535,7 @@ describe('a second private post link opened while the first renders in a stacked
     destroy: vi.fn()
   });
   // * the app takes the address for the chat it goes back to
-  const takeAddress = () => appNavigationController.overrideHash('#1');
+  const takeAddress = ({peerId}: {peerId: number}) => manager.overrideHash(peerId);
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -564,6 +613,114 @@ describe('a second private post link opened while the first renders in a stacked
     expect(location.hash).toBe('');
   });
 
+  // * the only chat of a narrow screen closes behind the chat list, and stays as it was
+  describe('on a phone', () => {
+    let floating: boolean;
+
+    beforeEach(() => {
+      floating = mediaSizes.isFloatingLeftSidebar;
+      mediaSizes.isFloatingLeftSidebar = true;
+      vi.spyOn(manager, 'selectTab').mockImplementation((...[id]: unknown[]) => {
+        manager.tabId = id;
+        manager.overrideHash(id ? manager.chat.peerId : undefined);
+      });
+      op.mockImplementation((options: any) => {
+        manager.chat.peerId = -42;
+        ++manager.chat.bubbles.peerChangeId;
+        return op.mock.calls.length === 1 ? new Promise(() => {}) : Promise.resolve(options);
+      });
+    });
+
+    afterEach(() => {
+      mediaSizes.isFloatingLeftSidebar = floating;
+    });
+
+    const openSecondWhileFirstRenders = async() => {
+      mocks.loadFragmentLinks.mockImplementation(() => Promise.resolve(code));
+      ask(post(2));
+      await vi.advanceTimersByTimeAsync(0);
+      ask(post(3));
+      await vi.advanceTimersByTimeAsync(100);
+    };
+
+    it('opens the second post once the first chat has closed', async() => {
+      await openSecondWhileFirstRenders();
+      await vi.advanceTimersByTimeAsync(1000);
+
+      expect(op).toHaveBeenCalledTimes(2);
+    });
+
+    it('stays in the chat chosen while the first one closes', async() => {
+      await openSecondWhileFirstRenders();
+
+      manager.chat.peerId = 7;
+      ++manager.chat.bubbles.peerChangeId;
+      manager.tabId = 1;
+      appNavigationController.overrideHash('#7');
+      await vi.advanceTimersByTimeAsync(20_000);
+
+      expect(op).toHaveBeenCalledTimes(1);
+      expect(manager.chat.peerId).toBe(7);
+      expect(location.hash).toBe('#7');
+      expect(mocks.toastNew).not.toHaveBeenCalled();
+    });
+  });
+
+  // * a public link stays in the address until its username is resolved
+  const publicLink = encodeFragmentLink({type: 1, username: 'durov'});
+
+  describe.each([
+    ['a stacked chat', () => {}],
+    ['the only chat', () => {
+      vi.spyOn(manager, 'selectTab').mockImplementation((...[id]: unknown[]) => {
+        manager.tabId = id;
+        manager.overrideHash(id ? manager.chat.peerId : undefined);
+      });
+      op.mockImplementation(() => {
+        manager.chat.peerId = -42;
+        ++manager.chat.bubbles.peerChangeId;
+        return new Promise(() => {});
+      });
+      manager.chat.setPeer = async() => {
+        manager.chat.peerId = 0;
+        void Promise.resolve().then(() => manager.dispatchEvent('peer_changed', manager.chat));
+        return {cached: false, promise: Promise.resolve()};
+      };
+      manager.appChatBackground = {getReadyPromise: async() => {}};
+    }]
+  ])('when a public link takes its place in %s', (_, arrange) => {
+    let appChatBackground: unknown;
+
+    beforeEach(() => {
+      appChatBackground = manager.appChatBackground;
+      arrange();
+    });
+
+    afterEach(() => {
+      manager.appChatBackground = appChatBackground;
+    });
+
+    it.each([
+      ['before the chat has closed', 0],
+      ['after the chat has closed', 2000]
+    ])('keeps the link when its username cannot be resolved %s', async(_, delay) => {
+      const resolved = deferredPromise<void>();
+      rootScope.managers.appUsersManager.resolveUsername = (() => resolved) as any;
+      mocks.loadFragmentLinks.mockImplementation(() => Promise.resolve(code));
+      ask(post(2));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(op).toHaveBeenCalledTimes(1);
+
+      ask(publicLink);
+      await vi.advanceTimersByTimeAsync(delay);
+      resolved.reject({type: 'NETWORK_BAD_RESPONSE'});
+      await vi.advanceTimersByTimeAsync(2000);
+
+      expect(mocks.toastNew.mock.calls).toEqual([[{langPackKey: 'Error.AnError'}]]);
+      expect(location.hash).toBe(publicLink);
+    });
+  });
+
   // * the closing of the first chat takes the address
   it('keeps the second link in the address when that post cannot be opened', async() => {
     mocks.loadFragmentLinks.mockImplementation(() => Promise.resolve(code));
@@ -576,6 +733,136 @@ describe('a second private post link opened while the first renders in a stacked
 
     expect(mocks.toastNew.mock.calls).toEqual([[{langPackKey: 'Error.AnError'}]]);
     expect(location.hash).toBe(post(3));
+  });
+});
+
+// * the link a private post is shared by, as the chat renders it
+describe('a private post link clicked in a chat', () => {
+  const HOST = 'chat.example.org';
+  const url = (host?: string) => 'https://web.teagram.io/' +
+    encodeFragmentLink({type: 3, ...(host && {host}), channelId: BigInt(42), messageId: BigInt(2)});
+  const runtime = globalThis as any;
+  let op: ReturnType<typeof vi.fn>;
+  let windowOpen: ReturnType<typeof vi.fn>;
+  let previous: any;
+
+  beforeAll(() => internalLinkProcessor.construct({
+    apiManager: {getConfig: async() => ({me_url_prefix: 'https://t.me/'})}
+  } as any));
+
+  const managers = (readPost: () => Promise<unknown>, channel?: unknown) => ({
+    appUsersManager: {isBotforum: async() => false, getUser: async(): Promise<void> => undefined},
+    appChatsManager: {
+      getChat: async() => channel,
+      resolveChannel: async() => { throw {type: 'PEER_ID_INVALID'}; }
+    },
+    appMessagesIdsManager: {generateMessageId: async(id: number) => id},
+    appMessagesManager: {getMessageByPeer: async(): Promise<void> => undefined, requestHistory: readPost},
+    dialogsStorage: {getServerChannelsMissingLocally: async(): Promise<unknown[]> => []}
+  } as any);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    setCurrentAccount(2);
+    previous = rootScope.managers;
+    const chat = {peerId: 1, bubbles: {peerChangeId: 0, cancelPeerChange() {}, getMountedBubble: async() => ({})}};
+    Object.assign(appImManager as any, {chats: [chat], linkCleanup: undefined, log: Object.assign(vi.fn(), {error: vi.fn()})});
+    op = vi.spyOn(appImManager as any, 'op').mockResolvedValue(undefined);
+    windowOpen = vi.fn();
+    vi.stubGlobal('open', windowOpen);
+    mocks.loadFragmentLinks.mockResolvedValue(fragmentLinks);
+  });
+
+  afterEach(async() => {
+    await vi.advanceTimersByTimeAsync(20_000);
+    delete runtime.__TEAGRAM_ACTIVE_SERVER_ID__;
+    delete runtime.__TEAGRAM_ACTIVE_SERVER_HOST__;
+    rootScope.managers = previous;
+    setCurrentAccount(1);
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const render = (text: string) => {
+    const fragment = wrapRichText(text, {entities: [{_: 'messageEntityUrl', offset: 0, length: text.length}]});
+    const container = document.createElement('div');
+    container.append(fragment);
+    const anchor = container.querySelector('a');
+    document.body.append(anchor);
+    return anchor;
+  };
+
+  const click = async(anchor: HTMLAnchorElement) => {
+    anchor.click();
+    anchor.remove();
+    await vi.advanceTimersByTimeAsync(0);
+  };
+
+  const onCustomServer = () => {
+    runtime.__TEAGRAM_ACTIVE_SERVER_ID__ = 'custom-' + 'a'.repeat(64);
+    runtime.__TEAGRAM_ACTIVE_SERVER_HOST__ = HOST;
+  };
+
+  describe.each([
+    ['the default server', () => {}, undefined],
+    ['a server of its own', onCustomServer, HOST]
+  ])('on %s', (_, arrange, host) => {
+    beforeEach(arrange);
+
+    it('opens in the tab for a member, in the account it shows', async() => {
+      rootScope.managers = managers(async() => ({}), {_: 'channel', id: 42});
+      const anchor = render(url(host));
+      expect(anchor.target).toBe('');
+
+      await click(anchor);
+
+      expect(op.mock.calls).toEqual([[expect.objectContaining({lastMsgId: expect.any(Number)})]]);
+      expect(windowOpen).not.toHaveBeenCalled();
+      expect(mocks.toastNew).not.toHaveBeenCalled();
+    });
+
+    it('says that it is for members to one who is not', async() => {
+      rootScope.managers = managers(async() => ({}));
+
+      await click(render(url(host)));
+
+      expect(mocks.toastNew.mock.calls).toEqual([[{langPackKey: 'LinkNotFound'}]]);
+      expect(op).not.toHaveBeenCalled();
+    });
+
+    it('shows the general message with the connection cut', async() => {
+      rootScope.managers = managers(() => new Promise(() => {}), {_: 'channel', id: 42});
+
+      await click(render(url(host)));
+      await vi.advanceTimersByTimeAsync(15_000);
+
+      expect(mocks.toastNew.mock.calls).toEqual([[{langPackKey: 'Error.AnError'}]]);
+      expect(op).not.toHaveBeenCalled();
+    });
+  });
+
+  it.each([
+    ['another server, seen from the default one', () => {}, HOST],
+    ['the default server, seen from another one', onCustomServer, undefined]
+  ])('leaves a link of %s to a tab of its own', (_, arrange, host) => {
+    arrange();
+
+    const anchor = render(url(host));
+
+    expect(anchor.target).toBe('_blank');
+    anchor.remove();
+  });
+
+  it('opens a link of a third server in a tab of its own, from a server of its own', async() => {
+    onCustomServer();
+    rootScope.managers = managers(async() => ({}));
+
+    await click(render(url('other.example.org')));
+
+    expect(windowOpen).toHaveBeenCalledWith(url('other.example.org'), '_blank', 'noreferrer');
+    expect(op).not.toHaveBeenCalled();
+    expect(mocks.toastNew).not.toHaveBeenCalled();
   });
 });
 

@@ -28,10 +28,10 @@ function makeMessage(mid: number, groupedId?: string): Message.message {
  * bubbles ask for it (`leaveOutEdgeAlbums`) unless said otherwise: the slice the page ends up in, and the second
  * requests made for albums
  */
-async function loadPage({page, slices = [], bottomSlice, offsetId = 0, addOffset = 0, offsetIdOffset, leaveOutEdgeAlbums = true, overwrite}: {
+async function loadPage({page, slices = [], bottomSlice, offsetId = 0, addOffset = 0, offsetIdOffset, leaveOutEdgeAlbums = true, fresh}: {
   page: [mid: number, groupedId?: string][],
   leaveOutEdgeAlbums?: boolean,
-  overwrite?: boolean,
+  fresh?: boolean,
   slices?: number[][],
   bottomSlice?: number[],
   offsetId?: number,
@@ -46,7 +46,7 @@ async function loadPage({page, slices = [], bottomSlice, offsetId = 0, addOffset
     historyStorage._maxId = bottomSlice[0];
   }
 
-  const fills: {offsetId: number, overwrite?: boolean}[] = [];
+  const fills: {offsetId: number, fresh?: boolean}[] = [];
   const manager = new AppMessagesManager() as any;
   Object.assign(manager, {
     appPeersManager: {getPeerMigratedTo: (): PeerId => undefined},
@@ -73,7 +73,7 @@ async function loadPage({page, slices = [], bottomSlice, offsetId = 0, addOffset
   } as MessagesMessages.messagesChannelMessages;
   manager.requestHistory = () => Promise.resolve(result);
 
-  await manager.fillHistoryStorage({peerId: PEER_ID, historyStorage, offsetId, addOffset, limit: page.length, leaveOutEdgeAlbums, overwrite});
+  await manager.fillHistoryStorage({peerId: PEER_ID, historyStorage, offsetId, addOffset, limit: page.length, leaveOutEdgeAlbums, fresh});
 
   const pageMid = page.find(([mid]) => historyStorage.history.findSlice(mid))?.[0];
   return {history: pageMid ? Array.from(historyStorage.history.findSlice(pageMid).slice) : [], fills, maxId: historyStorage.maxId};
@@ -161,10 +161,10 @@ describe('an album a page of the history ends in', () => {
       offsetId: 110,
       addOffset: -2,
       offsetIdOffset: 10,
-      overwrite: true
+      fresh: true
     });
 
-    expect(fills.map(({overwrite}) => overwrite)).toEqual([true]);
+    expect(fills.map(({fresh}) => fresh)).toEqual([true]);
   });
 
   it('stays at an end of the history the slice knows, which nothing goes on past', async() => {
@@ -211,8 +211,8 @@ describe('an album a page of the history ends in', () => {
 
 // * the option is how a chat's opening reaches the API client's sharing of identical requests
 describe('a history read asked for anew', () => {
-  it.each([true, undefined])('says so to the API client (%s)', async(overwrite) => {
-    const invokeApiSingleProcess = vi.fn((_request: {options: {overwrite?: boolean}}) => new Promise<never>(() => {}));
+  it.each([true, undefined])('says so to the API client (%s)', async(fresh) => {
+    const invokeApiSingleProcess = vi.fn((_request: {options: {fresh?: boolean}}) => new Promise<never>(() => {}));
     const manager = new AppMessagesManager() as any;
     Object.assign(manager, {
       apiManager: {invokeApiSingleProcess},
@@ -220,8 +220,8 @@ describe('a history read asked for anew', () => {
       getChannelAvailableMinIdGeneration: () => 0
     });
 
-    manager.requestHistory({peerId: PEER_ID, historyType: HistoryType.Chat, overwrite});
+    manager.requestHistory({peerId: PEER_ID, historyType: HistoryType.Chat, fresh});
 
-    expect(invokeApiSingleProcess.mock.calls[0][0].options.overwrite).toBe(!!overwrite);
+    expect(invokeApiSingleProcess.mock.calls[0][0].options.fresh).toBe(fresh);
   });
 });

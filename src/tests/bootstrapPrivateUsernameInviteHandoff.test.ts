@@ -52,7 +52,7 @@ vi.mock('@helpers/privateUsernameInviteHandoff', () => ({
   preparePrivateUsernameInviteAccountHandoff: vi.fn()
 }));
 vi.mock('@lib/langPack', () => ({i18n: () => ''}));
-vi.mock('@config/modes', () => ({applyServerKeptFlags: () => {}}));
+vi.mock('@config/modes', () => ({default: {}, applyServerKeptFlags: () => {}, onKeptFlagsApplied: () => {}}));
 vi.mock('@components/putPreloader', () => ({putPreloader: vi.fn()}));
 vi.mock('@components/serverEndpointDetails', () => ({createServerEndpointBlock: vi.fn()}));
 vi.mock('../index', () => {
@@ -356,5 +356,40 @@ describe('bootstrap private username invite account handoff', () => {
 
     expect(handoffMocks.reject).toHaveBeenCalledOnce();
     expect(handoffMocks.reject).toHaveBeenCalledWith(window, 'server-identity-unavailable');
+  });
+
+  // * a type 3 fragment link, channel 42, post 2: the checks run as shipped, and what they load does not arrive
+  it.each([
+    ['stalls', () => new Promise<never>(() => {}), 10_000],
+    ['fails to load', async(): Promise<never> => { throw new TypeError('Failed to fetch dynamically imported module'); }, 0]
+  ])('starts the app and keeps a private post link when its decoder %s', async(_, load, spent) => {
+    const fragment = '#~QwEqAg';
+    const importApp = vi.fn();
+    vi.useFakeTimers();
+    vi.doMock('@lib/fragmentLink', load);
+    // * the app of an earlier case stays imported
+    vi.doMock('../index', () => {
+      importApp();
+      return {};
+    });
+    history.replaceState(history.state, '', '/' + fragment);
+
+    try {
+      const {startBootstrap} = await import('@/bootstrap');
+      let started = false;
+      void startBootstrap().then(() => started = true);
+      await vi.dynamicImportSettled().catch(() => {});
+      await vi.advanceTimersByTimeAsync(spent);
+      await vi.waitFor(() => expect(started).toBe(true));
+
+      expect(importApp).toHaveBeenCalledOnce();
+      expect(location.hash).toBe(fragment);
+      expect((globalThis as any).__TEAGRAM_LINK_SPENT__).toBeGreaterThanOrEqual(spent);
+      expect((globalThis as any).__TEAGRAM_LINK_SPENT__).toBeLessThan(spent + 1000);
+    } finally {
+      delete (globalThis as any).__TEAGRAM_LINK_SPENT__;
+      vi.doUnmock('@lib/fragmentLink');
+      vi.useRealTimers();
+    }
   });
 });

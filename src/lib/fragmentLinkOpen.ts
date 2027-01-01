@@ -1,6 +1,6 @@
 import {toastNew} from '@components/toast';
 import {logger} from '@lib/logger';
-import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
+import {INTERNAL_LINK_TYPE, type InternalLink} from '@lib/internalLink';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
 import appImManager from '@lib/appImManager';
 import rootScope from '@lib/rootScope';
@@ -10,7 +10,8 @@ import {DEFAULT_SERVER_HOST} from '@config/serverHost';
 import {getActiveServerHost} from '@config/serverContext';
 import appNavigationController from '@components/appNavigationController';
 import {toAppMessageId} from '@lib/privatePostLinkIds';
-import {CANCELLED, cancelPrivatePostLink, openPrivatePostLinkOrThrow} from '@lib/openPrivatePostLink';
+import {CANCELLED, cancelPrivatePostLink, openPrivatePostLink, openPrivatePostLinkOrThrow} from '@lib/openPrivatePostLink';
+import {getRuntimeServerId} from '@config/serverContext';
 
 const log = logger('FragmentLinkOpen');
 type FragmentLinkRuntime = typeof globalThis & {
@@ -33,6 +34,33 @@ async function openUsernameOrThrow(userName: string, lastMsgId?: number, wholeAl
   return appImManager.op({peer, lastMsgId, wholeAlbum});
 }
 
+const privatePost = (link: Extract<FragmentLink, {type: 3}>, single: boolean): InternalLink.InternalLinkPrivatePost => ({
+  _: INTERNAL_LINK_TYPE.PRIVATE_POST,
+  channel: link.channelId.toString(),
+  post: link.messageId.toString(),
+  single: single ? '' : undefined
+});
+
+// A click on a private post's own link: it opens here, in the account the tab shows, when it is for the tab's
+// server, and in a tab of its own otherwise.
+export function openFragmentPostClick(url: string) {
+  const {hash, searchParams} = new URL(url);
+  let link: FragmentLink;
+  try {
+    link = decodeFragmentLink(hash);
+  } catch(error) {
+    log.error('fragment route decoding failed', error);
+  }
+
+  if(link?.type !== 3 || (link.host ? link.host !== getActiveServerHost() : getRuntimeServerId() !== 'default')) {
+    // * the link host is this app's own: there is no lookalike to warn of
+    window.open(url, '_blank', 'noreferrer');
+    return;
+  }
+
+  return openPrivatePostLink(privatePost(link, searchParams.has('single')));
+}
+
 function processFragmentLink(link: FragmentLink, fragment: string) {
   const single = new URLSearchParams(location.search).has('single');
   switch(link.type) {
@@ -41,12 +69,7 @@ function processFragmentLink(link: FragmentLink, fragment: string) {
     case 2:
       return openUsernameOrThrow(link.username, toAppMessageId(link.messageId) as number, !single);
     case 3:
-      return openPrivatePostLinkOrThrow({
-        _: INTERNAL_LINK_TYPE.PRIVATE_POST,
-        channel: link.channelId.toString(),
-        post: link.messageId.toString(),
-        single: single ? '' : undefined
-      });
+      return openPrivatePostLinkOrThrow(privatePost(link, single));
     case 4:
       return internalLinkProcessor.processJoinChatLink({
         _: INTERNAL_LINK_TYPE.JOIN_CHAT,

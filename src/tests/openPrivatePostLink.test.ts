@@ -88,7 +88,7 @@ function setUpManagers() {
     result.chats?.forEach((chat: any) => chats.set(chat.id, chat));
     return result;
   };
-  const single = (method: any, params: any, overwrite?: boolean) => apiManager.invokeApiSingleProcess({method, params, options: {overwrite}});
+  const single = (method: any, params: any, fresh?: boolean) => apiManager.invokeApiSingleProcess({method, params, options: {fresh}});
   // the worker's own methods for the channel and the list of chats, so their requests are its requests
   const appChatsManager = {apiManager, saveApiChats: (list: any[]) => save({chats: list}), getChannelInput: () => ({})};
   const dialogsStorage = {
@@ -113,7 +113,7 @@ function setUpManagers() {
     appMessagesIdsManager: {generateMessageId: vi.fn(async(id: number) => OFFSET + id)},
     appMessagesManager: {
       getMessageByPeer: vi.fn(async(_peerId: number, mid: number) => held.has(mid) ? {mid} : undefined),
-      requestHistory: vi.fn((options: any, overwrite?: boolean) => {
+      requestHistory: vi.fn(({fresh, ...options}: any) => {
         const method = options.threadId ? 'messages.getReplies' : 'messages.getHistory';
         // * named as they go on the wire
         return single(method, {
@@ -122,10 +122,10 @@ function setUpManagers() {
           msg_id: options.threadId ? getServerMessageId(options.threadId) : undefined,
           offset_id: getServerMessageId(options.offsetId) || 0,
           add_offset: options.addOffset || 0
-        }, overwrite).then(save);
+        }, fresh).then(save);
       }),
-      getDiscussionMessage: vi.fn((_peerId: PeerId, _mid: number, overwrite?: boolean) => {
-        return single('messages.getDiscussionMessage', {}, overwrite).then(save).then((result: any) => result.message);
+      getDiscussionMessage: vi.fn((_peerId: PeerId, _mid: number, _overwrite?: boolean, _attempt?: number, fresh?: boolean) => {
+        return single('messages.getDiscussionMessage', {}, fresh).then(save).then((result: any) => result.message);
       })
     },
     dialogsStorage: {
@@ -314,7 +314,7 @@ describe('open private post links', () => {
       await lands();
 
       expect(mocks.managers.appMessagesManager.requestHistory).toHaveBeenCalledWith(
-        expect.objectContaining({peerId: PEER_ID, offsetId: POST_MID}), true);
+        expect.objectContaining({peerId: PEER_ID, offsetId: POST_MID, fresh: true}));
     });
 
     it('shows a post the device holds without asking', async() => {
@@ -1000,7 +1000,7 @@ describe('open private post links', () => {
   // * the chat's render asks for more than the opening's own read, and shares a request already under way
   describe('when the chat reads the history to render the post', () => {
     const render = (peerId: PeerId, fresh?: boolean) =>
-      mocks.managers.appMessagesManager.requestHistory({peerId, offsetId: POST_MID, limit: 50}, fresh);
+      mocks.managers.appMessagesManager.requestHistory({peerId, offsetId: POST_MID, limit: 50, fresh});
 
     beforeEach(() => {
       const app = mocks.appImManager;
@@ -1077,8 +1077,7 @@ describe('open private post links', () => {
         getChannelAvailableMinIdGeneration: () => 0,
         getHistoryType: () => options.threadId ? HistoryType.Thread : HistoryType.Chat
       }),
-      {...options, offsetId: POST_MID, limit: 50},
-      true
+      {...options, offsetId: POST_MID, limit: 50, fresh: true}
     );
 
     const chatReads = (from?: PeerId) => {
@@ -1183,6 +1182,42 @@ describe('open private post links', () => {
       await wait(1000);
 
       expect(location.hash).not.toBe(fragment);
+    });
+  });
+
+  // * a caller that asked first is answered by its own request, not by one of the link's that still waits
+  describe.each<[string, string, (worker: any, fresh: boolean) => Promise<unknown>]>([
+    ['the comments', 'messages.getDiscussionMessage', (worker, fresh) =>
+      worker.getDiscussionMessage(PEER_ID, POST_MID, false, 0, fresh)],
+    ['the history', 'messages.getHistory', (worker, fresh) =>
+      worker.requestHistory({peerId: PEER_ID, offsetId: POST_MID, limit: 1, fresh})]
+  ])('when the link reads %s another caller is reading', (_, method, read) => {
+    it('leaves that caller its own answer', async() => {
+      const worker = Object.assign(Object.create(AppMessagesManager.prototype), {
+        apiManager,
+        appPeersManager: {getInputPeerById: inputPeer},
+        getMessageByPeer: (): undefined => undefined,
+        getChannelAvailableMinIdGeneration: () => 0,
+        getHistoryType: () => HistoryType.Chat,
+        saveApiResult: () => {},
+        log: () => {}
+      });
+      let answerFirst: (value: unknown) => void;
+      server[method] = () => new Promise((resolve) => answerFirst = resolve);
+      const answered = vi.fn();
+      read(worker, false).then(answered);
+      await wait();
+      const first = answerFirst;
+
+      server[method] = serverFault;
+      read(worker, true).catch(() => {});
+      await wait();
+      // * the link sent one of its own, which is the one the API client retries
+      expect(requests(method)).toBe(2);
+      first({messages: [], chats: [], users: []});
+      await wait();
+
+      expect(answered).toHaveBeenCalledTimes(1);
     });
   });
 

@@ -448,8 +448,8 @@ export type RequestHistoryOptions = {
   // * a page may leave out an album its edge cuts, which comes whole with the next page, rather than wait for a second
   // * request to fill it: for a reader that tells the end by `isEnd` only, not by a page shorter than asked for
   leaveOutEdgeAlbums?: boolean,
-  // * sent anew, rather than join an identical request under way, which may be waiting out its retries
-  overwrite?: boolean,
+  // * sent on its own, rather than join an identical request under way, which may be waiting out its retries
+  fresh?: boolean,
   previewOnly?: boolean,                  // ! FOR INNER USE ONLY
   recursion?: boolean,                  // ! FOR INNER USE ONLY
   historyType?: HistoryType,            // ! FOR INNER USE ONLY
@@ -9676,7 +9676,8 @@ export class AppMessagesManager extends AppManager {
     peerId: PeerId,
     mid: number,
     overwrite = false,
-    cutoffAttempt = 0
+    cutoffAttempt = 0,
+    fresh?: boolean
   ): Promise<MyMessage | undefined> {
     const cutoffGeneration = this.getChannelAvailableMinIdGeneration();
     return this.apiManager.invokeApiSingleProcess({
@@ -9685,13 +9686,13 @@ export class AppMessagesManager extends AppManager {
         peer: this.appPeersManager.getInputPeerById(peerId),
         msg_id: getServerMessageId(mid)
       },
-      options: {overwrite},
+      options: {overwrite, fresh},
       processResult: (result) => {
         if(
           cutoffGeneration !== this.getChannelAvailableMinIdGeneration() &&
           cutoffAttempt < CHANNEL_CUTOFF_RETRY_LIMIT
         ) {
-          return this.getDiscussionMessage(peerId, mid, true, cutoffAttempt + 1);
+          return this.getDiscussionMessage(peerId, mid, true, cutoffAttempt + 1, fresh);
         }
         const firstMessage = result.messages[0] as Message.message;
         this.saveApiResult(result);
@@ -14388,7 +14389,8 @@ export class AppMessagesManager extends AppManager {
       options: {
         // timeout: APITIMEOUT,
         noErrorBox: true,
-        overwrite: overwrite || !!requestOptions.overwrite
+        overwrite,
+        fresh: requestOptions.fresh
       },
       processResult: (historyResult) => {
         assumeType<Exclude<MessagesMessages, MessagesMessages.messagesMessagesNotModified>>(historyResult);

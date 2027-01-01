@@ -520,6 +520,14 @@ export class InternalLinkProcessor {
       }
     });
 
+    // * see `wrapUrl`
+    addAnchorListener({
+      name: 'fragmentPost',
+      noPathnameParams: true,
+      noUriParams: true,
+      callback: ({element}) => appImManager.openWhenLoaded(loadFragmentLinks(), ({openFragmentPostClick}) => openFragmentPostClick(element.href))
+    });
+
     addAnchorListener<{
       uriParams: {
         channel: string,

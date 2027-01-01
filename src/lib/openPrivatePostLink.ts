@@ -36,6 +36,8 @@ type Opening = {
   // * anywhere else cancels
   peerId: PeerId,
   threadId?: number,
+  // * the address when the link was asked for
+  address: string,
   // * the closing of a chat that did not end in its post, and the chat it goes back to
   closing?: Promise<unknown>,
   back?: PeerId,
@@ -77,12 +79,18 @@ function closeChat(opening: Opening, reopen?: () => Promise<unknown>) {
   if(!appImManager.tabId && mediaSizes.isFloatingLeftSidebar) return;
   opening.back = reopen ? opening.peerId : appImManager.chats?.[appImManager.chats.length - 2]?.peerId;
   const told = new Promise<unknown>((resolve) => appImManager.addEventListener('peer_changed', resolve, {once: true}));
+  // * a newer link can have come in by the address already, and it keeps it
+  const {hash} = location;
+  const cleanup: typeof appImManager.linkCleanup = appImManager.linkCleanup = {
+    peers: [opening.peerId, opening.back],
+    address: hash !== opening.address && hash.startsWith('#~') ? hash : undefined
+  };
   // * a throw here must not keep the opening from ending
   const closing = new Promise((resolve) => resolve(reopen ? reopen() : appImManager.setPeer()))
   .then(() => Promise.race([told, pause(500)]))
   .catch((error: unknown) => log.error('closing the chat failed', error));
   // * a link opened meanwhile waits for it, so as not to be taken for the user going elsewhere
-  const cleanup: Promise<unknown> = appImManager.linkCleanup = Promise.race([closing, pause(1000)]).then(() => {
+  cleanup.done = Promise.race([closing, pause(1000)]).then(() => {
     if(appImManager.linkCleanup === cleanup) appImManager.linkCleanup = undefined;
   });
   return closing;
@@ -117,7 +125,7 @@ const ask = <T>(request: Promise<T>) => request.catch((error: ApiError): never =
 
 // * this opening's own read of the post, never one already waiting out its retries
 const readPost = (managers: AppManagers, peerId: PeerId, offsetId: number) =>
-  ask(managers.appMessagesManager.requestHistory({peerId, offsetId, limit: 1}, true));
+  ask(managers.appMessagesManager.requestHistory({peerId, offsetId, limit: 1, fresh: true}));
 
 /**
  * A channel the client does not hold is asked for without its access hash, which refuses a member
@@ -201,7 +209,7 @@ async function open(
 
   // * the comments are read by the server for every opening, and live in the discussion group
   if(appCommentId !== undefined && appThreadId === undefined) {
-    const message = await ask(managers.appMessagesManager.getDiscussionMessage(opening.peerId, mid, true));
+    const message = await ask(managers.appMessagesManager.getDiscussionMessage(opening.peerId, mid, false, 0, true));
     if(!message) throw new Error('The post has no comments to show');
     const group = await managers.appChatsManager.getChat(message.peerId.toChatId());
     opening.peerId = message.peerId;
@@ -238,7 +246,7 @@ export async function openPrivatePostLinkOrThrow(link: InternalLink.InternalLink
   const chatId = numericChannelId.toChatId();
   const session = getAccountSession();
   const address = location.hash;
-  const opening: Opening = {over: false, shown: false, peerId: chatId.toPeerId(true)};
+  const opening: Opening = {over: false, shown: false, peerId: chatId.toPeerId(true), address};
 
   let stop: (reason: Error) => void;
   const stopped = new Promise<never>((_, reject) => stop = reject);
