@@ -108,6 +108,8 @@ export {currentCard};
  * signal regardless of who wrote to it.
  */
 export function navigateAuth(spec: CardSpec): void {
+  // * signing in takes the user's time, which is not that of a link waiting in the address
+  delete (globalThis as {__TEAGRAM_LINK_ASKED_AT__?: number}).__TEAGRAM_LINK_ASKED_AT__;
   setCurrentCard(spec);
 }
 

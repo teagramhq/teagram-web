@@ -2011,12 +2011,12 @@ export class AppImManager extends EventListenerBase<{
     // * a newer link takes this one's place, one that changes no chat too
     let outdated: boolean;
     onNextLink.push(() => outdated = true);
-    // * what the start took to check a link in the address, before the app was there, was its time too
-    const runtime = globalThis as {__TEAGRAM_LINK_SPENT__?: number};
-    const spent = address && runtime.__TEAGRAM_LINK_SPENT__ || 0;
-    if(address) delete runtime.__TEAGRAM_LINK_SPENT__;
+    // * a link in the address of a starting app has been timed since it was opened
+    const runtime = globalThis as {__TEAGRAM_LINK_ASKED_AT__?: number};
+    const opened = address && runtime.__TEAGRAM_LINK_ASKED_AT__;
+    if(address) delete runtime.__TEAGRAM_LINK_ASKED_AT__;
     // * an earlier load of the same link hands its time on
-    const askedAt = this.linkAskedAt || Date.now() - spent;
+    const askedAt = this.linkAskedAt || opened || Date.now();
     const left = () => outdated || isSessionLeaving(session) || this.chat !== chat || change() !== was;
     // * the closing under way moves the app and takes the address: the link waits for it, and starts from there
     const cleanup = this.linkCleanup;
@@ -2026,11 +2026,14 @@ export class AppImManager extends EventListenerBase<{
       mark();
       if(address && !outdated && !isSessionLeaving(session)) appNavigationController.overrideHash(address);
     })]).then(([loaded]) => loaded) : load;
-    // * whichever comes first: the code, or the end of the link's time
-    return Promise.race([ready, pause(askedAt + 15000 - Date.now()).then((): never => {
+    const expire = (): never => {
       throw new Error('link code timeout (15 s)');
-    })]).then((loaded) => {
+    };
+    // * whichever comes first: the code, or the end of the link's time
+    return Promise.race([ready, pause(askedAt + 15000 - Date.now()).then(expire)]).then((loaded) => {
       if(left()) return;
+      // * the start can have used the time up, with the code already there
+      if(Date.now() >= askedAt + 15000) expire();
       // * read by `open` before it first waits
       this.linkAskedAt = askedAt;
       const opening = open(loaded);

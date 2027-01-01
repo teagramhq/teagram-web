@@ -1,6 +1,7 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 import {MTProtoTarget} from '@config/mtprotoTarget';
 import {getReservedInviteAccountProfileRejection} from '@/lib/reservedInviteAccountProfile';
+import {ACTIVE_SERVER_ID_KEY} from '@config/serverSelection';
 
 const handoffMocks = vi.hoisted(() => ({
   capture: vi.fn(),
@@ -400,7 +401,7 @@ describe('bootstrap private username invite account handoff', () => {
   it.each([
     ['stalls', () => new Promise<never>(() => {}), 10_000],
     ['fails to load', async(): Promise<never> => { throw new TypeError('Failed to fetch dynamically imported module'); }, 0]
-  ])('starts the app and keeps a private post link when its decoder %s', async(_, load, spent) => {
+  ])('starts the app and keeps a private post link when its decoder %s', async(_, load, wait) => {
     const fragment = '#~QwEqAg';
     const importApp = vi.fn();
     vi.useFakeTimers();
@@ -415,18 +416,106 @@ describe('bootstrap private username invite account handoff', () => {
     try {
       const {startBootstrap} = await import('@/bootstrap');
       let started = false;
+      const openedAt = Date.now();
       void startBootstrap().then(() => started = true);
       await vi.dynamicImportSettled().catch(() => {});
-      await vi.advanceTimersByTimeAsync(spent);
+      await vi.advanceTimersByTimeAsync(wait);
       await vi.waitFor(() => expect(started).toBe(true));
 
       expect(importApp).toHaveBeenCalledOnce();
       expect(location.hash).toBe(fragment);
-      expect((globalThis as any).__TEAGRAM_LINK_SPENT__).toBeGreaterThanOrEqual(spent);
-      expect((globalThis as any).__TEAGRAM_LINK_SPENT__).toBeLessThan(spent + 1000);
+      expect((globalThis as any).__TEAGRAM_LINK_ASKED_AT__).toBe(openedAt);
     } finally {
-      delete (globalThis as any).__TEAGRAM_LINK_SPENT__;
+      delete (globalThis as any).__TEAGRAM_LINK_ASKED_AT__;
       vi.doUnmock('@lib/fragmentLink');
+      vi.useRealTimers();
+    }
+  });
+
+  // * the app counts the link's 15 seconds from this time, whatever the start waited for meanwhile
+  it('times a private post link over a slow configuration and a server lookup that stalls past it', async() => {
+    const id = `custom-${'a'.repeat(64)}`;
+    const target = {mode: 'private', endpoint: 'wss://chat.example/apiws'};
+    const importApp = vi.fn();
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', class extends EventTarget {
+      static CLOSING = 2;
+      readyState = 1;
+      close() {}
+      constructor() {
+        super();
+        queueMicrotask(() => this.dispatchEvent(new Event('open')));
+      }
+    });
+    vi.doMock('../index', () => {
+      importApp();
+      return {};
+    });
+    handoffMocks.fetchConfig.mockImplementation(() => new Promise((resolve) =>
+      setTimeout(() => resolve({server: 'chat.example', autoGuest: false} as never), 4_000)));
+    handoffMocks.resolveProfile.mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve({
+      id,
+      pinState: 'trusted',
+      server: {host: 'chat.example', id, target, spkiFingerprint: 'a'.repeat(64)}
+    }), 20_000)));
+    localStorage.setItem(ACTIVE_SERVER_ID_KEY, id);
+    history.replaceState(history.state, '', '/#~QwEqAg');
+
+    try {
+      const {startBootstrap} = await import('@/bootstrap');
+      const openedAt = Date.now();
+      let started = false;
+      void startBootstrap().then(() => started = true);
+      await vi.advanceTimersByTimeAsync(4_000);
+      // * the checks before the lookup load their code in real time
+      await vi.waitFor(() => expect(handoffMocks.resolveProfile).toHaveBeenCalled(), {timeout: 30_000});
+      await vi.advanceTimersByTimeAsync(20_000);
+      await vi.waitFor(() => expect(started).toBe(true), {timeout: 30_000});
+      expect(Date.now() - openedAt).toBeGreaterThan(15_000);
+
+      expect(importApp).toHaveBeenCalledOnce();
+      expect((globalThis as any).__TEAGRAM_LINK_ASKED_AT__).toBe(openedAt);
+    } finally {
+      delete (globalThis as any).__TEAGRAM_LINK_ASKED_AT__;
+      vi.useRealTimers();
+    }
+  });
+
+  it('times a private post link anew from a press that moves the start on, or a newer link', async() => {
+    const runtime = globalThis as {__TEAGRAM_LINK_ASKED_AT__?: number};
+    const button = document.createElement('button');
+    const blank = document.createElement('div');
+    document.body.append(button, blank);
+    const key = (key: string) => blank.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true}));
+    vi.useFakeTimers();
+    history.replaceState(history.state, '', '/#~QwEqAg');
+
+    try {
+      const {startBootstrap} = await import('@/bootstrap');
+      const openedAt = Date.now();
+      await startBootstrap();
+      const later = async(event: () => void) => {
+        await vi.advanceTimersByTimeAsync(20_000);
+        event();
+        return runtime.__TEAGRAM_LINK_ASKED_AT__;
+      };
+
+      // * neither moves a start on
+      expect(await later(() => blank.click())).toBe(openedAt);
+      expect(await later(() => key('a'))).toBe(openedAt);
+      for(const act of [() => button.click(), () => key('Enter'), () => window.dispatchEvent(new Event('hashchange'))]) {
+        const now = await later(act);
+        expect(now).toBe(Date.now());
+      }
+
+      // * the app has taken the time: a press gives it no other
+      delete runtime.__TEAGRAM_LINK_ASKED_AT__;
+      button.click();
+      expect(runtime.__TEAGRAM_LINK_ASKED_AT__).toBeUndefined();
+    } finally {
+      delete runtime.__TEAGRAM_LINK_ASKED_AT__;
+      button.remove();
+      blank.remove();
       vi.useRealTimers();
     }
   });

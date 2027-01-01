@@ -284,6 +284,22 @@ let linkOpened = false;
 let capturesAtStart: number;
 const noteOpenedLink = () => {
   linkOpened ||= location.hash.startsWith('#~');
+  timePrivatePost();
+};
+
+// * a private post (type 3, no host) has 15 seconds from its opening, every wait of the start included: the
+// * app counts them from this time
+const linkClock = globalThis as {__TEAGRAM_LINK_ASKED_AT__?: number};
+const isPrivatePost = (fragment: string) => /^#~Q[w-z0-9_-]/.test(fragment);
+const timePrivatePost = () => {
+  if(isPrivatePost(location.hash)) linkClock.__TEAGRAM_LINK_ASKED_AT__ = Date.now();
+};
+// * a start that a press moves on was waiting for the user, whose time is not the link's
+const timeAnewOnPress = (event: Event) => {
+  if(linkClock.__TEAGRAM_LINK_ASKED_AT__ &&
+    (event.type === 'click' ? (event.target as Element).closest('button') : (event as KeyboardEvent).key === 'Enter')) {
+    linkClock.__TEAGRAM_LINK_ASKED_AT__ = Date.now();
+  }
 };
 const openedLinkSinceStartup = () => linkOpened || getPrivateUsernameInviteCaptureCount() > capturesAtStart;
 
@@ -559,10 +575,9 @@ async function boot() {
   let rejectedStartupFragment = false;
   let unreadStartupFragment = false;
   if(startupFragment) {
-    // * a private post (type 3, no host) has 15 seconds from its link, and this check is part of them: one that
-    // * stalls or fails does not hold the start past them, and leaves the link unread
-    const privatePost = /^#~Q[w-z0-9_-]/.test(startupFragment);
-    const from = Date.now();
+    // * this check is part of a private post's 15 seconds: one that stalls or fails does not hold the start past
+    // * them, and leaves the link unread
+    const privatePost = isPrivatePost(startupFragment);
     const read = async() => {
       const {clearIfCurrent, validateStartupFragment} = await import('@helpers/validateFragmentLink');
       return {clearIfCurrent, valid: await validateStartupFragment(startupFragment, config, pageHost)};
@@ -576,7 +591,6 @@ async function boot() {
     // * saved it is dropped below, as any link of Teagram's
     const kept = privatePost && valid === undefined;
     unreadStartupFragment = valid === undefined && !kept;
-    if(privatePost) (globalThis as {__TEAGRAM_LINK_SPENT__?: number}).__TEAGRAM_LINK_SPENT__ = Date.now() - from;
     if(!kept) await clearIfCurrent(startupFragment, Promise.resolve(valid));
     // A rejected fragment never auto-connects to a saved custom server; the default server keeps its normal startup.
     // Rejected links follow the same configured or unconfigured startup as an empty hash.
@@ -705,6 +719,9 @@ async function boot() {
 export async function startBootstrap() {
   capturesAtStart = getPrivateUsernameInviteCaptureCount();
   window.addEventListener('hashchange', noteOpenedLink);
+  timePrivatePost();
+  document.addEventListener('click', timeAnewOnPress, true);
+  document.addEventListener('keydown', timeAnewOnPress, true);
   try {
     await boot();
   } catch(error) {

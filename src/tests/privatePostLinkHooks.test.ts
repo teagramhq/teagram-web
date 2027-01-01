@@ -19,6 +19,7 @@ import appNavigationController from '@components/appNavigationController';
 import appSidebarRight from '@components/sidebarRight';
 import wrapRichText from '@lib/richTextProcessor/wrapRichText';
 import mediaSizes from '@helpers/mediaSizes';
+import {navigateAuth} from '@/pages/authFlow';
 
 /** What opening a private post link relies on in the chat list's storage, the chat and the link processor */
 
@@ -341,9 +342,9 @@ describe('a private post link whose code is still loading', () => {
       expect(mocks.toastNew.mock.calls).toEqual(general);
     });
 
-    // * the checks made before the app was loaded are part of the link's time
+    // * the waits before the app was loaded are part of the link's time
     it('counts what the start took for the link before the app', async() => {
-      (globalThis as any).__TEAGRAM_LINK_SPENT__ = 10_000;
+      (globalThis as any).__TEAGRAM_LINK_ASKED_AT__ = Date.now() - 10_000;
       ask();
       await vi.advanceTimersByTimeAsync(4_999);
       expect(mocks.toastNew).not.toHaveBeenCalled();
@@ -355,6 +356,27 @@ describe('a private post link whose code is still loading', () => {
       ask(encodeFragmentLink({type: 3, channelId: BigInt(42), messageId: BigInt(3)}));
       await vi.advanceTimersByTimeAsync(14_999);
       expect(mocks.toastNew).not.toHaveBeenCalled();
+    });
+
+    it('shows the general message and opens nothing when the start used up the link\'s time', async() => {
+      (globalThis as any).__TEAGRAM_LINK_ASKED_AT__ = Date.now() - 20_000;
+      load.resolve(code);
+      start();
+      ask();
+      await vi.advanceTimersByTimeAsync(20_000);
+
+      expect(open).not.toHaveBeenCalled();
+      expect(mocks.toastNew.mock.calls).toEqual(general);
+      expect(location.hash).toBe(fragment);
+    });
+
+    // * signing in takes the user's time, not the link's
+    it('does not count a sign-in for the link', () => {
+      (globalThis as any).__TEAGRAM_LINK_ASKED_AT__ = Date.now();
+
+      navigateAuth({name: 'signIn'});
+
+      expect((globalThis as any).__TEAGRAM_LINK_ASKED_AT__).toBeUndefined();
     });
 
     // * a tab opened for a linked server looks up first whether it may route the link

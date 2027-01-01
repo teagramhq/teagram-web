@@ -426,7 +426,7 @@ describe('a startup link whose decoder does not load', () => {
     expect(location.hash).toBe(post);
     expect(sessionStorage.getItem(REFUSED)).toBeNull();
     expect(mocks.own).toHaveBeenCalledOnce();
-    delete (globalThis as any).__TEAGRAM_LINK_SPENT__;
+    delete (globalThis as any).__TEAGRAM_LINK_ASKED_AT__;
   }, 60_000);
 
   it('drops a private post of Teagram\'s server with another server saved', async() => {
@@ -438,7 +438,7 @@ describe('a startup link whose decoder does not load', () => {
 
     expect(location.hash).toBe('');
     expect(JSON.parse(sessionStorage.getItem(REFUSED))).toEqual({key: 'Teagram.Server.LinkUnopened', host: 'chat.example'});
-    delete (globalThis as any).__TEAGRAM_LINK_SPENT__;
+    delete (globalThis as any).__TEAGRAM_LINK_ASKED_AT__;
   }, 60_000);
 });
 
