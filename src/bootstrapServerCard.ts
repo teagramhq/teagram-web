@@ -89,6 +89,12 @@ function selectionError(error: unknown): BootShellString {
   return 'Teagram.Server.SaveFailed';
 }
 
+// * "Try again" opens anew a private post link waiting for the app, whose 15 seconds are counted from this time
+function restartLinkTime() {
+  const runtime = globalThis as {__TEAGRAM_LINK_ASKED_AT__?: number};
+  if(runtime.__TEAGRAM_LINK_ASKED_AT__) runtime.__TEAGRAM_LINK_ASKED_AT__ = Date.now();
+}
+
 // the fingerprints go to the console only
 function reportOwnServerError(error: unknown) {
   if(error instanceof OwnServerKeyError) {
@@ -681,6 +687,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
           location.reload();
           return;
         }
+        restartLinkTime();
         void own(host, {pressed: true, register, submit, baseline: unreadable ? undefined : initialChoice}).catch(reportUnchanged);
         return;
       }
@@ -1416,6 +1423,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       // one check at a time: a late success would open a socket behind a newer one's refusal
       onSubmit = () => {
         view.update({serverLine: isOwnServerHost(host) ? undefined : host, busy: 'Teagram.Server.Connecting'});
+        restartLinkTime();
         retry();
       };
       onCreateAccount = onCancel = onFoot = onHostInput = onLink = onOtherLink = cancelPressed = () => {};

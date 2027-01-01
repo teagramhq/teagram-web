@@ -294,13 +294,6 @@ const isPrivatePost = (fragment: string) => /^#~Q[w-z0-9_-]/.test(fragment);
 const timePrivatePost = () => {
   if(isPrivatePost(location.hash)) linkClock.__TEAGRAM_LINK_ASKED_AT__ = Date.now();
 };
-// * a start that a press moves on was waiting for the user, whose time is not the link's
-const timeAnewOnPress = (event: Event) => {
-  if(linkClock.__TEAGRAM_LINK_ASKED_AT__ &&
-    (event.type === 'click' ? (event.target as Element).closest('button') : (event as KeyboardEvent).key === 'Enter')) {
-    linkClock.__TEAGRAM_LINK_ASKED_AT__ = Date.now();
-  }
-};
 const openedLinkSinceStartup = () => linkOpened || getPrivateUsernameInviteCaptureCount() > capturesAtStart;
 
 // The sender of an invite holds it for this tab until a check of its server passes. A link opened
@@ -720,8 +713,6 @@ export async function startBootstrap() {
   capturesAtStart = getPrivateUsernameInviteCaptureCount();
   window.addEventListener('hashchange', noteOpenedLink);
   timePrivatePost();
-  document.addEventListener('click', timeAnewOnPress, true);
-  document.addEventListener('keydown', timeAnewOnPress, true);
   try {
     await boot();
   } catch(error) {

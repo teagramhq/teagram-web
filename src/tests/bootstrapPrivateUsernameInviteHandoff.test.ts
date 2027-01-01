@@ -481,7 +481,7 @@ describe('bootstrap private username invite account handoff', () => {
     }
   });
 
-  it('times a private post link anew from a press that moves the start on, or a newer link', async() => {
+  it('keeps a private post link\'s time through presses that retry nothing, and times a newer link anew', async() => {
     const runtime = globalThis as {__TEAGRAM_LINK_ASKED_AT__?: number};
     const button = document.createElement('button');
     const blank = document.createElement('div');
@@ -500,18 +500,12 @@ describe('bootstrap private username invite account handoff', () => {
         return runtime.__TEAGRAM_LINK_ASKED_AT__;
       };
 
-      // * neither moves a start on
       expect(await later(() => blank.click())).toBe(openedAt);
-      expect(await later(() => key('a'))).toBe(openedAt);
-      for(const act of [() => button.click(), () => key('Enter'), () => window.dispatchEvent(new Event('hashchange'))]) {
-        const now = await later(act);
-        expect(now).toBe(Date.now());
-      }
+      expect(await later(() => button.click())).toBe(openedAt);
+      expect(await later(() => key('Enter'))).toBe(openedAt);
 
-      // * the app has taken the time: a press gives it no other
-      delete runtime.__TEAGRAM_LINK_ASKED_AT__;
-      button.click();
-      expect(runtime.__TEAGRAM_LINK_ASKED_AT__).toBeUndefined();
+      const now = await later(() => window.dispatchEvent(new Event('hashchange')));
+      expect(now).toBe(Date.now());
     } finally {
       delete runtime.__TEAGRAM_LINK_ASKED_AT__;
       button.remove();

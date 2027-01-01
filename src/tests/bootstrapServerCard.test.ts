@@ -2171,6 +2171,41 @@ describe('"Try again" on the blocked card', () => {
   });
 });
 
+// * the app counts the link's 15 seconds from this time
+describe('a private post link waiting for a start that failed', () => {
+  const clock = globalThis as {__TEAGRAM_LINK_ASKED_AT__?: number};
+
+  afterEach(() => delete clock.__TEAGRAM_LINK_ASKED_AT__);
+
+  async function fail(kind: 'own' | 'locked') {
+    mocks.resolveServerProfile.mockResolvedValue(profile(OWN));
+    const {card, dependencies} = await setup();
+    const retry = vi.fn();
+    dependencies.probeWebSocket.mockResolvedValueOnce(false);
+    if(kind === 'own') await card.own(OWN);
+    else await card.blocked(OTHER, 'Teagram.Server.LockedUnreachable', retry);
+    return {dependencies, retry};
+  }
+
+  it.each(['own', 'locked'] as const)('is timed anew from "Try again" on the card of the %s server', async(kind) => {
+    await fail(kind);
+    clock.__TEAGRAM_LINK_ASKED_AT__ = 1;
+    vi.spyOn(Date, 'now').mockReturnValue(50_000);
+
+    press('Try again');
+
+    expect(clock.__TEAGRAM_LINK_ASKED_AT__).toBe(50_000);
+  });
+
+  it.each(['own', 'locked'] as const)('is given no time by "Try again" once the app has taken it, %s server', async(kind) => {
+    await fail(kind);
+
+    press('Try again');
+
+    expect(clock.__TEAGRAM_LINK_ASKED_AT__).toBeUndefined();
+  });
+});
+
 describe('a blocked card for a server whose key is not the pinned one', () => {
   const changed = (host: string) => {
     const {server, pin} = profile(host, 'mismatch');

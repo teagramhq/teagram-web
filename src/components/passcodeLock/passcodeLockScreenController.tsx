@@ -152,6 +152,9 @@ export default class PasscodeLockScreenController extends StaticUtilityClass {
     this.mountedElement = undefined;
 
     this.isLocked = false;
+    // * the time at the lock screen was the user's, not that of a post link waiting for the app
+    const runtime = globalThis as {__TEAGRAM_LINK_ASKED_AT__?: number};
+    if(runtime.__TEAGRAM_LINK_ASKED_AT__) runtime.__TEAGRAM_LINK_ASKED_AT__ = Date.now();
     if(this.savedHash) {
       // window.location.hash = this.savedHash;
       appNavigationController.overrideHash(this.savedHash, true);
