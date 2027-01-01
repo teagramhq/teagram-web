@@ -9,10 +9,10 @@ import type {Authorization} from '@layer';
  */
 
 const ANDROID_API_IDS = new Set([5, 6, 24, 1026, 1083, 2458, 2521, 21724]);
-const DESKTOP_API_IDS = new Set([2040, 17349, 611335]);
+export const DESKTOP_API_IDS = new Set([2040, 17349, 611335]);
 const MAC_API_IDS = new Set([2834]);
 const IOS_API_IDS = new Set([1, 7, 10840, 16352]);
-const WEB_API_IDS = new Set([2496, 739222, 1025907]);
+export const WEB_API_IDS = new Set([2496, 739222, 1025907]);
 
 const BROWSER_MARKERS = ['edg/', 'edgios/', 'edga/', 'chrome', 'safari', 'firefox'];
 
