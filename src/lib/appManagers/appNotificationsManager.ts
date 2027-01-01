@@ -156,14 +156,21 @@ export class AppNotificationsManager extends AppManager {
   public updateNotifySettings(peer: InputNotifyPeer, settings: InputPeerNotifySettings) {
     // this.savePeerSettings(peerId, settings);
 
-    /* const inputSettings: InputPeerNotifySettings = copy(settings) as any;
-    inputSettings._ = 'inputPeerNotifySettings'; */
+    // * sounds are read per platform and written as one, this client's being the `other` one (as in tdesktop):
+    // * settings copied from what was read keep theirs, which the server would otherwise reset
+    const {other_sound, stories_other_sound} = settings as InputPeerNotifySettings &
+      Pick<PeerNotifySettings.peerNotifySettings, 'other_sound' | 'stories_other_sound'>;
+    const inputSettings: InputPeerNotifySettings = {
+      ...settings,
+      sound: settings.sound ?? other_sound,
+      stories_sound: settings.stories_sound ?? stories_other_sound
+    };
 
     return this.apiManager.invokeApi('account.updateNotifySettings', {
       peer,
-      settings
+      settings: inputSettings
     }).then(() => {
-      this.generateLocalNotifySettingsUpdate(peer, settings);
+      this.generateLocalNotifySettingsUpdate(peer, inputSettings);
     });
   }
 

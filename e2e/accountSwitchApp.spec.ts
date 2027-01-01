@@ -205,12 +205,14 @@ test.describe('switching accounts over open screens', () => {
         await waitForChatList(page);
         await expect.poll(async() => !!(await read(peers[0])).show_previews, {timeout: 10_000}).toBe(!shown);
         expect([...new Set(await readManagerCalls(page, 'appNotificationsManager.updateNotifySettings'))]).toEqual([1]);
+        // * the tab's own save left the silenced sound alone
+        expect((await read(peers[0])).other_sound?._).toBe('notificationSoundNone');
       } finally {
         // * the account keeps its settings
         await Promise.all(peers.map((peer, i) => write(peer, before[i])));
       }
 
-      // * and what was silenced before the run is silent after it
+      // * and so did the cleanup
       expect((await read(peers[0])).other_sound?._).toBe('notificationSoundNone');
     } finally {
       await Promise.all(peers.map((peer, i) => write(peer, original[i])));
