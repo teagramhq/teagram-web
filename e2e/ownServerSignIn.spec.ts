@@ -41,7 +41,8 @@ type MockOptions = {
   // the site's own `/teagram-config.json`: a site locked to one server
   config?: {server: string},
   // answer the app's calls, so sign-in can be walked without a key exchange
-  api?: {registrationMode: 'open' | 'invite' | 'closed', humanCheck?: boolean},
+  // `held`: only once the test sets `__answerCalls`
+  api?: {registrationMode: 'open' | 'invite' | 'closed', humanCheck?: boolean, held?: boolean},
   storage?: Record<string, string>,
   // what makes this an account tab or a linked server's tab
   session?: Record<string, string>,
@@ -137,7 +138,7 @@ test.afterEach(async({page}) => {
   await page.context().unrouteAll({behavior: 'ignoreErrors'});
 });
 
-function mockApi(api: {registrationMode: string, humanCheck?: boolean}) {
+function mockApi(api: {registrationMode: string, humanCheck?: boolean, held?: boolean}) {
   Object.defineProperty(window, 'apiManagerProxy', {
     configurable: true,
     set(proxy: any) {
@@ -146,6 +147,7 @@ function mockApi(api: {registrationMode: string, humanCheck?: boolean}) {
       const invoke = proxy.invoke.bind(proxy);
       const calls: string[] = ((window as any).__calls = []);
       proxy.invoke = (type: string, payload: any, ...args: any[]) => {
+        if(api.held && !(window as any).__answerCalls) return invoke(type, payload, ...args);
         if(type === 'manager' && payload?.name === 'apiManager') {
           if(payload.method === 'getAppConfig') return Promise.resolve({registration_mode: api.registrationMode});
           if(payload.method === 'invokeApi') {
@@ -254,8 +256,8 @@ for(const [refused, key] of [['anything', ''], ['the typed name', 'teagram.serve
   });
 }
 
-test('a key exchange refused at the limit is tried three times and leaves the username step', async({page}, testInfo) => {
-  const seen = await openWeb(page, testInfo, {refuseExchanges: true});
+test('a key exchange refused at the limit leaves the username step, and a later try works', async({page}, testInfo) => {
+  const seen = await openWeb(page, testInfo, {refuseExchanges: true, api: {registrationMode: 'closed', held: true}});
 
   await appTookOver(page);
   await expect.poll(() => seen.exchanges, {timeout: 30_000}).toBe(3);
@@ -269,6 +271,14 @@ test('a key exchange refused at the limit is tried three times and leaves the us
   await expect(username(page)).toHaveValue(USERNAME);
   // the press is what tries again
   expect(seen.exchanges).toBe(6);
+
+  // the limit is over. The mock has no private key to finish an exchange with, so it answers the
+  // app's calls from here on
+  await page.evaluate(() => (window as any).__answerCalls = true);
+  await next(page).click();
+  await expect(card(page).getByRole('textbox', {name: 'Password'})).toBeVisible({timeout: 30_000});
+  expect(await page.evaluate(() => (window as any).__calls)).toEqual([`auth.sendCode:${USERNAME}`, `auth.signIn:${USERNAME}`]);
+  expect(seen.documents).toBe(1);
 });
 
 test('a name submitted before the connection waits, stays visible and is sent once', async({page}, testInfo) => {

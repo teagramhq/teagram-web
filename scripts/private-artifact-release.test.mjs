@@ -586,6 +586,24 @@ describe('private artifact runtime public assets', () => {
     .toThrow(/runtime public asset.*assets\/tgs\/UtyanSearch\.json/i);
   });
 
+  it.each([
+    ['a test key in its own server key list', `const ownServerKeys = '${ownServerKeysDefinition([
+      ...readOwnServerKeys(),
+      ...readOwnServerKeys(repositoryRoot, ['scripts/fixtures/private-mtproto-public.pem'])
+    ])}';`],
+    ['no own server key list', '']
+  ])('rejects an artifact with %s', (_, keyListLine) => {
+    const directory = temporaryArtifact();
+    writeFileSync(join(directory, 'client.js'), [
+      `const endpoint = ${JSON.stringify(privateTarget.endpoint)};`,
+      `const fingerprint = ${JSON.stringify(privateTarget.fingerprint)};`,
+      keyListLine
+    ].join('\n'));
+
+    expect(() => auditPrivateArtifact(directory, privateTarget))
+    .toThrow(/own server key/);
+  });
+
   it('copies the wave worker and rejects a missing root worker reference', () => {
     const directory = temporaryArtifact();
     writeFileSync(join(directory, 'client.js'), `new Worker('waveWorker.min.js');`);
