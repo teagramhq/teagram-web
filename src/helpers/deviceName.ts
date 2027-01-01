@@ -20,7 +20,13 @@ const KNOWN_PRODUCTS = new Set([
   'Chrome', 'CriOS', 'Firefox', 'FxiOS', 'Edg', 'EdgA', 'EdgiOS', 'Edge'
 ]);
 
-const NAME_WITH_SYSTEM_REGEX = /^(?:Browser|Chrome|Safari|Firefox|Edge) on (iOS|Android|ChromeOS|Windows|macOS|Linux)$/;
+const SHORT_NAME_REGEX = /^(?:Browser|Chrome|Safari|Firefox|Edge)(?: on (iOS|Android|ChromeOS|Windows|macOS|Linux))?$/;
+
+/**
+ * A product, its version and then the platform in brackets. A name the user typed is not read as a
+ * user agent just for the slash in it.
+ */
+const USER_AGENT_REGEX = /^(?:Mozilla\/\d+\.\d+ \(|[\w.-]+\/\d+(?:\.\d+)* \((?:X11|Windows|Macintosh|iPhone|iPad|iPod|Linux|Android)\b)/;
 
 function getBrowser(userAgent: string, system: string) {
   // comments go first: they hold the system, not the browser
@@ -38,12 +44,17 @@ function getBrowser(userAgent: string, system: string) {
 }
 
 export function isUserAgent(name: string) {
-  return !!name?.startsWith('Mozilla/');
+  return USER_AGENT_REGEX.test(name || '');
+}
+
+/** Whether this is a name `getDeviceName` makes. */
+export function isShortName(name: string) {
+  return SHORT_NAME_REGEX.test(name || '');
 }
 
 /** The system a short name ends with, if it is one of ours. */
 export function getSystemFromDeviceName(name: string) {
-  return name?.match(NAME_WITH_SYSTEM_REGEX)?.[1];
+  return name?.match(SHORT_NAME_REGEX)?.[1];
 }
 
 /** `isAppleMobile` tells an iPad from a Mac: its browsers claim to be one. */

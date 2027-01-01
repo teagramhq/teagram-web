@@ -270,7 +270,10 @@ describe('active sessions tab', () => {
         teagramSession({hash: 4, api_id: 424242, app_version: '1.0', platform: '', system_version: 'Windows 11', device_model: 'Desk'}),
         // an api_id outside the sets: the language pack says which app it is
         teagramSession({...web, hash: 5, api_id: 424242, device_model: 'Chrome on macOS'}),
-        teagramSession({hash: 6, api_id: 424242, app_version: '7.2.9', platform: 'tdesktop', system_version: 'macOS 15.1', device_model: 'MacBook Pro'})
+        teagramSession({hash: 6, api_id: 424242, app_version: '7.2.9', platform: 'tdesktop', system_version: 'macOS 15.1', device_model: 'MacBook Pro'}),
+        // no language pack: the api_id says which app it is
+        teagramSession({...web, hash: 7, platform: '', device_model: 'Chrome on macOS'}),
+        teagramSession({hash: 8, api_id: 17349, app_version: '7.2.9', platform: '', system_version: 'macOS 15.1', device_model: 'MacBook Pro'})
       ]
     });
 
@@ -281,9 +284,28 @@ describe('active sessions tab', () => {
       // no telling which app this is: the device is the title
       ['Desk', 'Windows 11'],
       ['Teagram Web 2.2', 'Chrome on macOS'],
+      ['Teagram Desktop 7.2.9', 'MacBook Pro, macOS 15.1'],
+      ['Teagram Web 2.2', 'Chrome on macOS'],
       ['Teagram Desktop 7.2.9', 'MacBook Pro, macOS 15.1']
     ]);
     expect(container.textContent).not.toContain('Mozilla');
+  });
+
+  it('shortens a stored user agent and keeps a name the user gave', () => {
+    const web = {api_id: 1025907, app_version: '2.2', platform: 'webk', system_version: 'Linux x86_64'};
+    const container = mount({
+      authorizations: [
+        teagramSession({...web, hash: 0, pFlags: {current: true}, device_model: 'OtherBrowser/1.0 (X11; Linux x86_64)'}),
+        teagramSession({...web, hash: 2, device_model: 'Mozilla/Work'}),
+        teagramSession({...web, hash: 3, device_model: 'Laptop/2 (work)'})
+      ]
+    });
+
+    expect(lines(container)).toEqual([
+      ['Teagram Web 2.2', 'Browser on Linux'],
+      ['Teagram Web 2.2', 'Mozilla/Work, Linux x86_64'],
+      ['Teagram Web 2.2', 'Laptop/2 (work), Linux x86_64']
+    ]);
   });
 
   it('leaves no empty line and no lone version when the server sends no device details', () => {
