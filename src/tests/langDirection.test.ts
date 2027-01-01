@@ -29,6 +29,18 @@ async function applyStoredPack(langCode: string, rtl?: boolean) {
   await I18n.getCacheLangPackAndApply();
 }
 
+// the server is checked and set before the app, and this module with it, is loaded
+it('loads when the page\'s server, and so its kept flags, were set before it', async() => {
+  vi.resetModules();
+  (window as any).__TEAGRAM_ACTIVE_SERVER_ID__ = 'default';
+  (await import('@config/modes')).applyServerKeptFlags();
+
+  await expect(import('@lib/langPack')).resolves.toBeDefined();
+
+  delete (window as any).__TEAGRAM_ACTIVE_SERVER_ID__;
+  vi.resetModules();
+}, 60_000);
+
 describe('language direction', () => {
   const root = document.documentElement;
 

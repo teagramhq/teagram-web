@@ -15,8 +15,12 @@ import {assertCleanSourceTree} from './build-deployment-artifact.mjs';
 import {
   computePrivateArtifactDigest,
   privateContentSecurityPolicy,
-  writePrivateArtifactManifest
+  writePrivateArtifactManifest,
+  ownServerKeysDefinition,
+  readOwnServerKeys
 } from './private-artifact.mjs';
+
+const OWN_SERVER_KEYS_LINE = `const ownServerKeys = '${ownServerKeysDefinition(readOwnServerKeys())}';`;
 import {loadReviewedPrivateTarget} from './private-artifact-release.mjs';
 import {verifyDeploymentArtifact} from './verify-deployment-artifact.mjs';
 
@@ -67,6 +71,7 @@ beforeAll(() => {
   writeFileSync(join(validArtifact, 'index.js'), [
     `const endpoint = ${JSON.stringify(target.endpoint)};`,
     `const fingerprint = ${JSON.stringify(target.fingerprint)};`,
+      OWN_SERVER_KEYS_LINE,
     "const signIn = 'Sign in with your username';"
   ].join('\n'));
   writePrivateArtifactManifest(validArtifact, target, repositoryRoot);
@@ -258,7 +263,8 @@ describe('deployment artifact verification', () => {
     const directory = artifactCopy();
     writeFileSync(join(directory, 'index.js'), [
       `const endpoint = ${JSON.stringify(target.endpoint)};`,
-      `const fingerprint = ${JSON.stringify(target.fingerprint)};`
+      `const fingerprint = ${JSON.stringify(target.fingerprint)};`,
+      OWN_SERVER_KEYS_LINE
     ].join('\n'));
     writeFileSync(join(directory, 'notes.txt'), 'Sign in with your username');
     updateManifest(directory, {updateDigest: true});

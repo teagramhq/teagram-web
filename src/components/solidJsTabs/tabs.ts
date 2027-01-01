@@ -1,5 +1,5 @@
 import deferredPromise, {CancellablePromise} from '@helpers/cancellablePromise';
-import {AccountPasskeys, AccountPassword, Authorization, ChannelParticipant, Chat, ChatAdminRights, ChatParticipant, ConnectedBot, DialogFilter, ExportedChatlistInvite, GlobalPrivacySettings, MediaArea, Passkey, WebAuthorization} from '@layer';
+import {AccountPasskeys, AccountPassword, Authorization, ChannelParticipant, Chat, ChatAdminRights, ChatParticipant, ConnectedBot, DialogFilter, ExportedChatlistInvite, MediaArea, Passkey, WebAuthorization} from '@layer';
 import type SidebarSlider from '@components/slider';
 import type {SliderSuperTab} from '@components/slider';
 import getParticipantPeerId from '@appManagers/utils/chats/getParticipantPeerId';
@@ -13,10 +13,6 @@ import rootScope from '@lib/rootScope';
 import {appSettings} from '@stores/appSettings';
 import Contacts from '@components/sidebarLeft/tabs/contacts';
 import type {EditProfileTabPayload} from '@components/sidebarLeft/tabs/editProfile';
-import type {BusinessHoursTabPayload} from '@components/sidebarLeft/tabs/businessHours';
-import type {BusinessLocationTabPayload} from '@components/sidebarLeft/tabs/businessLocation';
-import type {TimezoneTabPayload} from '@components/sidebarLeft/tabs/timezone';
-import type {BusinessPeriod} from '@components/sidebarLeft/tabs/businessHoursShared';
 import type {StoriesSearch} from '@components/stories/store';
 import {ButtonMenuItemOptionsVerifiable} from '@components/buttonMenu';
 import {getChatInviteLinksInitArgs} from '@components/sidebarRight/tabs/chatInviteLinkShared';
@@ -98,17 +94,6 @@ export const AppPasscodeEnterPasswordTab =
   });
 
 
-type AppPrivacyMessagesTabPayload = {
-  onSaved: (globalPrivacy: CancellablePromise<GlobalPrivacySettings.globalPrivacySettings>) => void;
-};
-
-export const AppPrivacyMessagesTab =
-  scaffoldSolidJSTab<AppPrivacyMessagesTabPayload>({
-    title: 'PrivacyMessages',
-    getComponentModule: () => import('../sidebarLeft/tabs/privacy/messages/tab')
-  });
-
-
 type AppDirectMessagesTabPayload = {
   chat: Chat.channel;
 };
@@ -127,12 +112,11 @@ export const AppNotificationsTab =
   });
 
 
-export function getEditProfileInitArgs(overwriteConnectedBot?: boolean): EditProfileTabPayload {
+export function getEditProfileInitArgs(): EditProfileTabPayload {
   return {
     bioMaxLength: rootScope.managers.apiManager.getLimit('bio'),
     user: rootScope.managers.appUsersManager.getSelf(),
-    userFull: rootScope.managers.appProfileManager.getProfile(rootScope.myId.toUserId()),
-    connectedBot: rootScope.managers.appBusinessManager.getConnectedBot(overwriteConnectedBot)
+    userFull: rootScope.managers.appProfileManager.getProfile(rootScope.myId.toUserId())
   };
 }
 
@@ -142,104 +126,6 @@ export const AppEditProfileTab =
     getComponentModule: () => import('../sidebarLeft/tabs/editProfile')
   });
 (AppEditProfileTab as any).noSame = true;
-
-
-export function getBusinessHoursInitArgs(): BusinessHoursTabPayload {
-  return {
-    animationData: lottieLoader.loadAnimationFromURLManually('BusinessHours'),
-    userFull: rootScope.managers.appProfileManager.getProfile(rootScope.myId.toUserId()),
-    timezones: rootScope.managers.apiManager.getTimezonesList().then((list) => (
-      list._ === 'help.timezonesList' ? list.timezones : []
-    ))
-  };
-}
-
-export const AppBusinessHoursTab = Object.assign(
-  scaffoldSolidJSTab<BusinessHoursTabPayload>({
-    title: 'BusinessHours',
-    getComponentModule: () => import('../sidebarLeft/tabs/businessHours')
-  }),
-  {getInitArgs: getBusinessHoursInitArgs}
-);
-(AppBusinessHoursTab as any).noSame = true;
-
-
-type AppBusinessHoursDayTabPayload = {
-  /** Already-formatted weekday name — the header text, not a lang key. */
-  dayName: string,
-  periods: BusinessPeriod[],
-  /** Earliest minute this day may open at, given how far the previous day runs. */
-  min: number,
-  /** Latest minute this day may close at, given when the next day opens. */
-  max: number,
-  maxPeriodsCount: number,
-  /** Called once, with the day as saved; an unsaved tab reports nothing. */
-  onSave: (periods: BusinessPeriod[]) => void
-};
-
-export const AppBusinessHoursDayTab =
-  scaffoldSolidJSTab<AppBusinessHoursDayTabPayload>({
-    title: 'BusinessHours',
-    getComponentModule: () => import('../sidebarLeft/tabs/businessHoursDay')
-  });
-(AppBusinessHoursDayTab as any).noSame = true;
-
-
-export const AppTimezoneTab =
-  scaffoldSolidJSTab<TimezoneTabPayload>({
-    title: 'TimezoneTitle',
-    getComponentModule: () => import('../sidebarLeft/tabs/timezone')
-  });
-(AppTimezoneTab as any).noSame = true;
-
-
-export function getBusinessLocationInitArgs(): BusinessLocationTabPayload {
-  return {
-    animationData: lottieLoader.loadAnimationFromURLManually('BusinessLocation'),
-    userFull: rootScope.managers.appProfileManager.getProfile(rootScope.myId.toUserId())
-  };
-}
-
-export const AppBusinessLocationTab = Object.assign(
-  scaffoldSolidJSTab<BusinessLocationTabPayload>({
-    title: 'BusinessLocation',
-    getComponentModule: () => import('../sidebarLeft/tabs/businessLocation')
-  }),
-  {getInitArgs: getBusinessLocationInitArgs}
-);
-(AppBusinessLocationTab as any).noSame = true;
-
-/**
- * Opens one of the Business editors. Both save through `account.updateBusiness*`, which a
- * free account is refused, so one gets the Business promo instead of a form that could only
- * fail on save — the way Android gates them.
- */
-export async function openBusinessEditorTab(
-  slider: SidebarSlider,
-  Tab: typeof AppBusinessHoursTab | typeof AppBusinessLocationTab
-) {
-  if(!rootScope.premium) {
-    const {showBusinessPopup} = await import('@components/popups/premium');
-    showBusinessPopup({feature: Tab === AppBusinessHoursTab ? 'business_hours' : 'business_location'});
-    return;
-  }
-
-  const tab = slider.createTab(Tab);
-  await tab.open(Tab.getInitArgs() as BusinessHoursTabPayload & BusinessLocationTabPayload);
-  return tab;
-}
-
-
-type AppChatAutomationTabPayload = {
-  connectedBot?: ConnectedBot.connectedBot
-};
-
-export const AppChatAutomationTab =
-  scaffoldSolidJSTab<AppChatAutomationTabPayload>({
-    title: 'ChatAutomation.Title',
-    getComponentModule: () => import('../sidebarLeft/tabs/chatAutomation')
-  });
-(AppChatAutomationTab as any).noSame = true;
 
 
 export const AppKeyboardShortcutsTab =
@@ -276,17 +162,6 @@ export const AppInviteFriendsTab =
   scaffoldSolidJSTab({
     title: 'Teagram.Invite.Title',
     getComponentModule: () => import('../sidebarLeft/tabs/inviteFriends')
-  });
-
-type AppMessagesAutoDeleteTabPayload = {
-  period: number;
-  onSaved: (period: number) => void;
-};
-
-export const AppMessagesAutoDeleteTab =
-  scaffoldSolidJSTab<AppMessagesAutoDeleteTabPayload>({
-    title: 'AutoDeleteMessages',
-    getComponentModule: () => import('../sidebarLeft/tabs/autoDeleteMessages')
   });
 
 export const AppArchiveSettingsTab =
@@ -350,13 +225,6 @@ export const AppExperimentalTab = Object.assign(
   {getInitArgs: getExperimentalInitArgs}
 );
 (AppExperimentalTab as any).noSame = true;
-
-
-export const AppQuickReactionTab =
-  scaffoldSolidJSTab({
-    title: 'DoubleTapSetting',
-    getComponentModule: () => import('../sidebarLeft/tabs/quickReaction')
-  });
 
 
 export const AppStickersAndEmojiTab =
@@ -442,74 +310,10 @@ export const AppNewGroupTab =
 
 // ─── Privacy sub-tabs (eventable: PrivacySection saves on the tab's destroy event) ───
 
-export const AppPrivacyAboutTab =
-  scaffoldSolidJSTabEventable({
-    title: 'UserBio',
-    getComponentModule: () => import('../sidebarLeft/tabs/privacy/about')
-  });
-
-export const AppPrivacyCallsTab =
-  scaffoldSolidJSTabEventable({
-    title: 'PrivacySettings.VoiceCalls',
-    getComponentModule: () => import('../sidebarLeft/tabs/privacy/calls')
-  });
-
-export const AppPrivacyVoicesTab =
-  scaffoldSolidJSTabEventable({
-    title: 'PrivacyVoiceMessages',
-    getComponentModule: () => import('../sidebarLeft/tabs/privacy/voices')
-  });
-
-export const AppPrivacyAddToGroupsTab =
-  scaffoldSolidJSTabEventable({
-    title: 'PrivacySettings.Groups',
-    getComponentModule: () => import('../sidebarLeft/tabs/privacy/addToGroups')
-  });
-
-export const AppPrivacyBirthdayTab =
-  scaffoldSolidJSTabEventable({
-    title: 'Birthday',
-    getComponentModule: () => import('../sidebarLeft/tabs/privacy/birthday')
-  });
-
-export const AppPrivacyForwardMessagesTab =
-  scaffoldSolidJSTabEventable({
-    title: 'PrivacySettings.Forwards',
-    getComponentModule: () => import('../sidebarLeft/tabs/privacy/forwardMessages')
-  });
-
-export const AppPrivacyProfilePhotoTab =
-  scaffoldSolidJSTabEventable({
-    title: 'PrivacyProfilePhoto',
-    getComponentModule: () => import('../sidebarLeft/tabs/privacy/profilePhoto')
-  });
-
-export const AppPrivacySavedMusicTab =
-  scaffoldSolidJSTabEventable({
-    title: 'PrivacySavedMusic',
-    getComponentModule: () => import('../sidebarLeft/tabs/privacy/savedMusic')
-  });
-
-export const AppPrivacyPhoneNumberTab =
-  scaffoldSolidJSTabEventable({
-    title: 'PrivacyPhone',
-    getComponentModule: () => import('../sidebarLeft/tabs/privacy/phoneNumber')
-  });
-
-type AppPrivacyGlobalTabEvents = {
-  privacy: (globalPrivacy: Promise<GlobalPrivacySettings>) => void
-};
-
 export const AppPrivacyLastSeenTab =
-  scaffoldSolidJSTabEventable<GlobalPrivacySettings, AppPrivacyGlobalTabEvents>({
+  scaffoldSolidJSTabEventable({
     title: 'PrivacyLastSeen',
     getComponentModule: () => import('../sidebarLeft/tabs/privacy/lastSeen')
-  });
-
-export const AppPrivacyGiftsTab =
-  scaffoldSolidJSTabEventable<GlobalPrivacySettings, AppPrivacyGlobalTabEvents>({
-    title: 'PrivacyGifts',
-    getComponentModule: () => import('../sidebarLeft/tabs/privacy/gifts')
   });
 
 
@@ -533,8 +337,6 @@ type AppSessionTabPayload = {
    * Absent for the current session, which cannot terminate itself.
    */
   onTerminate?: () => Promise<boolean>;
-  /** Reports a flag flipped through account.changeAuthorizationSettings back to the list. */
-  onSettingsChanged?: (authorization: Authorization.authorization) => void;
 };
 
 export const AppSessionTab =

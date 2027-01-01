@@ -6,6 +6,7 @@ import {DEFAULT_SERVER_HOST} from '@config/serverHost';
 import {getActiveServerHost, getActiveServerPin, getRuntimeServerId} from '@config/serverContext';
 import {resolvePrivateUsernameV1InviteSecret, restorePrivateUsernameV1InviteSecretForRetry, takePrivateUsernameV1InviteFromFragment, takePrivateUsernameV1InviteSecretFromFragment, type InviteSecret} from '@lib/fragmentLink';
 import {preparePrivateUsernameInviteAccountHandoff, type PrivateUsernameInviteAccountHandoff} from '@helpers/privateUsernameInviteHandoff';
+import {RETRYABLE_INVITE_HANDOFF_TIMEOUT_MS} from '@helpers/capturePrivateUsernameInvite';
 
 import {
   restorePrivateUsernameInviteSecretForRetry,
@@ -39,6 +40,7 @@ export async function handleSignedInInviteLink(inviteSecret: string, source: Inv
     const pin = getActiveServerPin();
     return preparePrivateUsernameInviteAccountHandoff(inviteSecret as InviteSecret, window, {
       ...(inviteHost ? {targetHost: inviteHost} : {}),
+      timeoutMs: RETRYABLE_INVITE_HANDOFF_TIMEOUT_MS,
       accountProfile: {
         host: getActiveServerHost() || DEFAULT_SERVER_HOST,
         id: getRuntimeServerId(),

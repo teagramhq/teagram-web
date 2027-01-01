@@ -102,10 +102,10 @@ case "${1:-}" in
     shift 3
     archive_paths=()
     for path in "$@"; do
-      if [[ "$path" == ':(glob)CHANGELOG*.md' ]]; then
+      if [[ "$path" == ':(glob)'* ]]; then
         shopt -s nullglob
-        for changelog in "$TEST_ARCHIVE_ROOT"/CHANGELOG*.md; do
-          archive_paths+=("${changelog#"$TEST_ARCHIVE_ROOT"/}")
+        for match in "$TEST_ARCHIVE_ROOT"/${path#':(glob)'}; do
+          archive_paths+=("${match#"$TEST_ARCHIVE_ROOT"/}")
         done
         shopt -u nullglob
       else
@@ -340,7 +340,7 @@ lock_held=true
 bash "$test_script" >"$tmp/deploy.log" 2>&1 &
 deploy_pid=$!
 
-for attempt in {1..100}; do
+for _ in {1..100}; do
   [[ -e "$flock_entered" ]] && break
   "$real_sleep" 0.01
 done

@@ -1821,20 +1821,6 @@ export default class Chat extends EventListenerBase<{
     return message.post_author || fwdFrom?.post_author;
   }
 
-  public async canGiftPremium() {
-    const peerId = this.peerId;
-    if(!peerId.isUser()) {
-      return false;
-    }
-
-    const [canGiftPremium, isPremiumPurchaseBlocked] = await Promise.all([
-      this.managers.appProfileManager.canGiftPremium(this.peerId.toUserId()),
-      apiManagerProxy.isPremiumPurchaseBlocked()
-    ]);
-
-    return peerId.isUser() && canGiftPremium && !isPremiumPurchaseBlocked;
-  }
-
   public async openWebApp(options: Partial<RequestWebViewOptions>) {
     Object.assign(options, this.getMessageSendingParams());
     options.peerId ??= this.peerId;

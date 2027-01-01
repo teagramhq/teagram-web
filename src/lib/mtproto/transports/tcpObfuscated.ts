@@ -32,7 +32,9 @@ type ReceiveState = {
   processingBytes: number,
   processing: boolean,
   releasingPending: boolean,
-  active: boolean
+  active: boolean,
+  // the server closed while an answer was still being read
+  closed?: boolean
 };
 
 export default class TcpObfuscated implements MTTransport {
@@ -127,6 +129,14 @@ export default class TcpObfuscated implements MTTransport {
   };
 
   private onClose = () => {
+    // a key exchange can be answered by a transport error that the server closes right after: what
+    // has arrived is read first, or the reason is lost
+    const state = this.receiveState;
+    if(!this.networker && state?.processing && !state.closed) {
+      state.closed = true;
+      return;
+    }
+
     let needTimeout: number, retryAt: number;
     if(this.autoReconnect) {
       const time = Date.now();
@@ -425,7 +435,10 @@ export default class TcpObfuscated implements MTTransport {
     } finally {
       state.processingBytes = 0;
       state.processing = false;
-      if(this.isCurrent(state) && state.queue.length) this.processReceiveQueue(state);
+      if(this.isCurrent(state)) {
+        if(state.queue.length) this.processReceiveQueue(state);
+        else if(state.closed) this.onClose();
+      }
     }
   }
 

@@ -852,7 +852,11 @@ export class AppMessagesManager extends AppManager {
     this.clear(true);
 
     this.rootScope.addEventListener('app_config', this.setStreamedMessageDraftTtl);
-    Promise.resolve(this.apiManager.getAppConfig()).then(this.setStreamedMessageDraftTtl, noop);
+    // Only a signed-in slot asks at startup: an empty slot must open no connection, and each one
+    // that does spends a key exchange of the server's hourly budget for this address.
+    this.rootScope.addEventListener('user_auth', () => {
+      Promise.resolve(this.apiManager.getAppConfig()).then(this.setStreamedMessageDraftTtl, noop);
+    });
 
     this.repayRequestHandler = new RepayRequestHandler({
       rootScope: this.rootScope
@@ -9218,6 +9222,11 @@ export class AppMessagesManager extends AppManager {
       return false;
     }
 
+    // * the server takes no change to a checklist
+    if((message as Message.message)?.media?._ === 'messageMediaToDo') {
+      return false;
+    }
+
     // a welcome message stays editable for as long as it exists, by anyone who manages them —
     // a rich one too, unless only part of it came (its id is no message's, so the rest cannot be
     // fetched)
@@ -12583,7 +12592,7 @@ export class AppMessagesManager extends AppManager {
         id: fromId,
         pFlags: {verified: true},
         access_hash: '0',
-        first_name: 'Telegram',
+        first_name: 'Teagram',
         phone: '42777'
       }]);
     }

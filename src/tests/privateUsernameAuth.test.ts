@@ -43,6 +43,32 @@ describe('private username sign-in', () => {
     expect(await parsePrivateUsernameInviteSecret('not-an-invite')).toBeUndefined();
   });
 
+  it('asks for no human check and sends nothing for a press taken back while the invite is read', async() => {
+    const invokeApi = vi.fn();
+    const requestTurnstile = vi.fn();
+
+    const result = await authenticatePrivateUsername(
+      USERNAME,
+      invokeApi,
+      () => true,
+      {
+        mode: 'invite',
+        inviteSource: 'legacy',
+        displayName: 'Alice Example',
+        password: 'StrongPassword123',
+        inviteSecret: 'a'.repeat(64),
+        requestTermsAcceptance: vi.fn(),
+        updatePasswordSettings: vi.fn()
+      },
+      requestTurnstile,
+      'test-site-key'
+    );
+
+    expect(result).toEqual({kind: 'cancelled'});
+    expect(requestTurnstile).not.toHaveBeenCalled();
+    expect(invokeApi).not.toHaveBeenCalled();
+  });
+
   it('strips a valid invite fragment before handing it to the auth card', () => {
     const secret = 'b'.repeat(64);
     window.history.replaceState(window.history.state, '', `/?keep=1#${secret}`);
@@ -117,6 +143,36 @@ describe('private username sign-in', () => {
     expect(takePrivateUsernameInviteSecretFromFragment()).toBe(secret);
     expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
     expect(takePrivateUsernameInviteSecretFromFragment()).toBeUndefined();
+  });
+
+  it.each([
+    ['another server', 'web.teagram.io', 'example.org'],
+    ['the other name of Teagram\'s server', 'web.teagram.io', 'server.teagram.io']
+  ])('drops a stored invite on %s', (_name, from, to) => {
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_HOST__', from);
+    storePrivateUsernameInviteSecretForAccountSwitch('c'.repeat(64));
+
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_HOST__', to);
+
+    expect(takePrivateUsernameInviteSecretFromFragment()).toBeUndefined();
+    expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_HOST__', from);
+    expect(takePrivateUsernameInviteSecretFromFragment()).toBeUndefined();
+    vi.unstubAllGlobals();
+  });
+
+  it('hands a stored invite to the server it was stored on, and drops one stored with no server', () => {
+    const secret = 'c'.repeat(64);
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_HOST__', 'web.teagram.io');
+    storePrivateUsernameInviteSecretForAccountSwitch(secret);
+    expect(takePrivateUsernameInviteSecretFromFragment()).toBe(secret);
+
+    // as an earlier release stored it
+    window.sessionStorage.setItem('teagram-invite-secret', secret);
+
+    expect(takePrivateUsernameInviteSecretFromFragment()).toBeUndefined();
+    expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
+    vi.unstubAllGlobals();
   });
 
   it('requires session storage to hand an invite across an account switch', () => {

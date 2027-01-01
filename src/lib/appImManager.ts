@@ -112,7 +112,6 @@ import partition from '@helpers/array/partition';
 import indexOfAndSplice from '@helpers/array/indexOfAndSplice';
 import liteMode, {LiteModeKey} from '@helpers/liteMode';
 import LottiePlayer from '@lib/lottie/lottiePlayer';
-import showGiftPremiumPopup from '@components/popups/giftPremium';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
 import {getRuntimeServerId} from '@config/serverContext';
 import {hasCrossServerProfileContext} from '@config/serverHost';
@@ -374,26 +373,6 @@ export class AppImManager extends EventListenerBase<{
 
   get chat(): Chat {
     return this.chats[this.chats.length - 1];
-  }
-
-  private showLimitReplacedToast(limitType: ApiLimitType, subtitleKey: LangPackKey, subtitlePremiumKey: LangPackKey) {
-    if(rootScope.premium) {
-      toastNew({langPackKey: subtitlePremiumKey});
-      return;
-    }
-
-    this.managers.apiManager.getLimit(limitType, true).then((limitPremium) => {
-      toastNew({
-        langPackKey: subtitleKey,
-        langPackArguments: [
-          anchorCallback(() => {
-            hideToast();
-            showPremiumPopup({feature: 'double_limits'});
-          }),
-          limitPremium
-        ]
-      });
-    });
   }
 
   public construct(managers: TabManagers) {
@@ -844,26 +823,9 @@ export class AppImManager extends EventListenerBase<{
       });
     });
 
-    rootScope.addEventListener('sticker_updated', ({type, faved, limitReached}) => {
-      if(type === 'faved') {
-        if(faved && limitReached) {
-          this.showLimitReplacedToast('favedStickers', 'LimitReachedFavoriteStickersSubtitle', 'LimitReachedFavoriteStickersSubtitlePremium');
-          return;
-        }
-
-        toastNew({
-          langPackKey: faved ? 'AddedToFavorites' : 'RemovedFromFavorites'
-        });
-      } else if(!faved) {
-        toastNew({
-          langPackKey: 'RemovedFromRecent'
-        });
-      }
-    });
-
     rootScope.addEventListener('gif_updated', ({saved, limitReached}) => {
       if(saved && limitReached) {
-        this.showLimitReplacedToast('gifs', 'LimitReachedFavoriteGifsSubtitle', 'LimitReachedFavoriteGifsSubtitlePremium');
+        toastNew({langPackKey: 'LimitReachedFavoriteGifsSubtitlePremium'});
         return;
       }
 
@@ -2392,12 +2354,6 @@ export class AppImManager extends EventListenerBase<{
     return this.setInnerPeer({
       ...options,
       peerId
-    });
-  }
-
-  public openPremiumBot() {
-    return this.managers.apiManager.getAppConfig().then((appConfig) => {
-      return this.openUsername({userName: appConfig.premium_bot_username});
     });
   }
 
@@ -4274,15 +4230,6 @@ export class AppImManager extends EventListenerBase<{
       type1 !== ChatType.Static && type2 !== ChatType.Static &&
       type1 !== ChatType.Logs && type2 !== ChatType.Logs &&
       (typeof(type1) !== typeof(type2) || type1 === type2);
-  }
-
-  public giftPremium(peerId: PeerId) {
-    this.managers.appPaymentsManager.getPremiumGiftCodeOptions().then((giftCodeOptions) => {
-      showGiftPremiumPopup(
-        peerId,
-        giftCodeOptions.filter((option) => option.users === 1 && option.currency !== STARS_CURRENCY)
-      );
-    });
   }
 
   public requestPhone(options: {peerId: PeerId, threadId?: number}) {

@@ -1,4 +1,3 @@
-import serverKeyConfirmationStyles from './simpleConfirmation.scss?inline';
 import rootScope from '@lib/rootScope';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import PopupElement, {addCancelButton, createPopup, PopupButton} from '@components/popups/indexTsx';
@@ -7,14 +6,9 @@ import {doubleRaf} from '@helpers/schedulers';
 import {MessageEntity} from '@layer';
 import {FormatterArguments, LangPackKey, i18n} from '@lib/langPack';
 import {For, onCleanup, onMount} from 'solid-js';
-import {ensureServerLangPackFallbacks} from '@components/popups/serverLangPackFallback';
 import mergeEntities from '@lib/richTextProcessor/mergeEntities';
 import parseEntities from '@lib/richTextProcessor/parseEntities';
 import wrapRichText from '@lib/richTextProcessor/wrapRichText';
-
-const serverKeyConfirmationStyle = document.createElement('style');
-serverKeyConfirmationStyle.textContent = serverKeyConfirmationStyles;
-document.head.append(serverKeyConfirmationStyle);
 
 let serverConfirmationId = 0;
 
@@ -94,24 +88,13 @@ type ServerConfirmationOptions = {
   termsDialog?: boolean;
   focusTrap?: boolean;
   scrollable?: boolean;
-  disableTextEnterConfirm?: boolean;
-  verticalButtons?: boolean;
-  extraContent?: HTMLElement | (() => HTMLElement);
   focusReturnTarget?: HTMLElement;
 };
 
-/** Confirmation UI for server identity and terms, retaining the Teagram-specific safety behavior. */
+/** Confirmation UI for terms and other text the user must accept or refuse. */
 export const SimpleConfirmationPopup = {
   async show(options: ServerConfirmationOptions) {
     const managers = bindManagersToSession(rootScope.managers);
-    if(options.titleLangKey.startsWith('Teagram.Server.')) {
-      try {
-        await ensureServerLangPackFallbacks();
-      } catch(error) {
-        console.error('Could not load server confirmation language fallbacks', error);
-      }
-    }
-
     const termsDialog = !!options.termsDialog;
     const focusTrap = termsDialog || !!options.focusTrap;
     const opener = options.focusReturnTarget ?? (termsDialog && document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
@@ -144,7 +127,6 @@ export const SimpleConfirmationPopup = {
       description.append(i18n(options.descriptionLangKey, options.descriptionArgs));
     }
 
-    const extraContent = typeof options.extraContent === 'function' ? options.extraContent() : options.extraContent;
     const buttons = termsDialog ? [
       {langKey: options.cancelLangKey || 'Decline', isCancel: true},
       options.button
@@ -213,7 +195,7 @@ export const SimpleConfirmationPopup = {
 
         if(event.key === 'Enter' && !(event.target as HTMLElement).closest('a, button')) {
           cancelEvent(event);
-          if(!options.disableTextEnterConfirm) acceptButton?.click();
+          acceptButton?.click();
         }
       };
 
@@ -244,7 +226,7 @@ export const SimpleConfirmationPopup = {
     createPopup(() => (
       <PopupElement
         managers={managers}
-        class={`popup-peer popup-confirmation${termsDialog ? ' popup-terms' : ''}${options.disableTextEnterConfirm ? ' popup-key-confirmation' : ''}`}
+        class={`popup-peer popup-confirmation${termsDialog ? ' popup-terms' : ''}`}
         closable={false}
         onCloseAfterTimeout={() => {
           if(!resolved) settle(false);
@@ -258,11 +240,10 @@ export const SimpleConfirmationPopup = {
           {(options.scrollable || termsDialog) ? (
             <PopupElement.Scrollable>
               {description}
-              {extraContent}
             </PopupElement.Scrollable>
-          ) : <>{description}{extraContent}</>}
+          ) : description}
         </PopupElement.Body>
-        <PopupElement.Buttons class={options.verticalButtons ? 'is-vertical-layout' : undefined}>
+        <PopupElement.Buttons>
           <For each={popupButtons}>{(button) => (
             <PopupElement.Button
               langKey={button.langKey}

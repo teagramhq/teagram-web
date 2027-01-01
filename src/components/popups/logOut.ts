@@ -4,8 +4,10 @@ import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 import {toastNew} from '@components/toast';
 import type {GuestAccountManagers, GuestAccountSession} from '@lib/guestAccountLifecycle';
 import {logger} from '@lib/logger';
+import type {LangPackKey} from '@lib/langPack';
 import {getAccountSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
 import AccountController from '@lib/accounts/accountController';
+import {isCurrentAccountGuest} from '@lib/currentGuestAccountSnapshotIdentity';
 
 const log = logger('LogOutPopup');
 
@@ -32,28 +34,29 @@ export default function showLogOutPopup() {
     log.error('Could not verify the account to sign out of', error);
     return undefined;
   });
-  return confirmationPopup({
+  return isCurrentAccountGuest(displayedUserId).then((isGuest) => confirmationPopup({
     titleLangKey: 'LogOut',
-    descriptionLangKey: 'Teagram.Guest.SignOutWarning',
+    descriptionLangKey: isGuest ? 'Teagram.Guest.SignOutWarning' : 'LogOut.Description',
     button: {
       langKey: 'LogOut',
       isDanger: true
     }
   }).then(async() => {
+    const failed: LangPackKey = isGuest ? 'Teagram.Guest.SignOutFailed' : 'Teagram.SignOutFailed';
     try {
       const {createCurrentGuestAccountLifecycle} = await import('@lib/guestAccountLifecycle');
       const lifecycle = createCurrentGuestAccountLifecycle(managers as unknown as GuestAccountManagers);
       const expected = await session;
       // * without the session it was asked on, nothing is forgotten: it could be another account's
       if(!expected) {
-        toastNew({langPackKey: 'Teagram.Guest.SignOutFailed'});
+        toastNew({langPackKey: failed});
         return;
       }
       const result = await lifecycle.forget(expected);
       if(result.kind === 'forgotten') return;
       // * cancelled: the session changed while the popup waited, so the confirmed sign-out did not happen and the user is told
       if(result.kind !== 'noGuest') {
-        toastNew({langPackKey: 'Teagram.Guest.SignOutFailed'});
+        toastNew({langPackKey: failed});
         return;
       }
       try {
@@ -63,8 +66,12 @@ export default function showLogOutPopup() {
         toastNew({langPackKey: 'Teagram.SignOutFailed'});
       }
     } catch(error) {
-      log.error('Could not sign out of the guest account', error);
-      toastNew({langPackKey: 'Teagram.Guest.SignOutFailed'});
+      log.error('Could not sign out', error);
+      toastNew({langPackKey: failed});
     }
-  }, (): undefined => undefined);
+  }, (): undefined => undefined), (error) => {
+    // * without knowing whether it is a guest, which decides the warning, nothing is signed out
+    log.error('Could not tell whether the account is a guest', error);
+    toastNew({langPackKey: 'Teagram.SignOutFailed'});
+  });
 }

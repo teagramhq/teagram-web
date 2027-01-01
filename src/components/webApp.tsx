@@ -45,7 +45,7 @@ import appDownloadManager from '@lib/appDownloadManager';
 import IS_WEB_APP_BROWSER_SUPPORTED from '@environment/webAppBrowserSupport';
 import {wrapAdaptiveCustomEmoji} from '@components/wrappers/customEmojiSimple';
 import createMiddleware from '@helpers/solid/createMiddleware';
-import {openBotPrivacyPolicy} from '@helpers/getBotPrivacyPolicy';
+import {openBotPrivacyPolicy, resolveBotPrivacyPolicy} from '@helpers/getBotPrivacyPolicy';
 import getWebViewTgLink from '@helpers/getWebViewTgLink';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
@@ -440,7 +440,10 @@ export default class WebApp {
         hotReloadGuard.appImManager.setInnerPeer({peerId: botPeerId});
         this.managers.appMessagesManager.sendText({peerId: botPeerId, text: '/privacy'});
       }),
-      verify: async() => !!(await this.getBotInfo())
+      verify: async() => {
+        const botInfo = await this.getBotInfo();
+        return !!botInfo && !!resolveBotPrivacyPolicy(botInfo);
+      }
     }, /* {
       icon: 'plusround',
       text: 'WebApp.InstallBot',

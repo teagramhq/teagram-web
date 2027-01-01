@@ -9,6 +9,7 @@ import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import {type AppActiveSessionsTab} from '@components/solidJsTabs/tabs';
 import {wrapFormattedDuration} from '@components/wrappers/wrapDuration';
 import {formatDateAccordingToTodayNew} from '@helpers/date';
+import describeSession, {unnamedDevice} from '@helpers/describeSession';
 import {DurationType} from '@helpers/formatDuration';
 import anchorCallback from '@helpers/dom/anchorCallback';
 import getAuthorizationErrorLangKey from '@helpers/getAuthorizationErrorLangKey';
@@ -248,10 +249,7 @@ const ActiveSessions: Component = () => {
   const openSession = (authorization: Authorization.authorization) => {
     tab.slider.createTab(hotReloadGuard.tabs.AppSessionTab).open({
       authorization,
-      onTerminate: authorization.pFlags.current ? undefined : () => terminateSession(authorization),
-      onSettingsChanged: (updated) => setAuthorizations((list) => {
-        return list.map((item) => isSameHash(item, updated) ? {...item, pFlags: updated.pFlags} : item);
-      })
+      onTerminate: authorization.pFlags.current ? undefined : () => terminateSession(authorization)
     });
   };
 
@@ -295,6 +293,7 @@ const ActiveSessions: Component = () => {
     const lastActive = () => formatDateAccordingToTodayNew(
       new Date(Math.max(authorization().date_active, authorization().date_created) * 1000)
     );
+    const description = createMemo(() => describeSession(authorization()));
 
     return (
       <Row
@@ -308,10 +307,11 @@ const ActiveSessions: Component = () => {
       >
         <Row.Icon icon={getSessionPlatformIcon(authorization())} />
         <Row.Title titleRight={isCurrent() ? undefined : lastActive()}>
-          {[authorization().app_name, authorization().app_version].filter(Boolean).join(' ')}
+          {description().application || description().device || unnamedDevice()}
         </Row.Title>
         <Row.Midtitle>
-          {joinSessionParts([authorization().device_model, authorization().system_version || authorization().platform], ', ')}
+          {/* with no app to name, the device is the title already */}
+          {joinSessionParts([description().application ? description().device : '', description().deviceSystem], ', ')}
         </Row.Midtitle>
         <Row.Subtitle>
           {joinSessionParts([{ltr: authorization().ip}, authorization().country], ' - ')}

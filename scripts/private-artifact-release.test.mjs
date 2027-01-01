@@ -45,8 +45,12 @@ import {
   privateContentSecurityPolicy,
   verifyPrivateArtifactCsp,
   verifyPrivateArtifactManifest,
-  writePrivateArtifactManifest
+  writePrivateArtifactManifest,
+  ownServerKeysDefinition,
+  readOwnServerKeys
 } from './private-artifact.mjs';
+
+const OWN_SERVER_KEYS_LINE = `const ownServerKeys = '${ownServerKeysDefinition(readOwnServerKeys())}';`;
 
 const temporaryDirectories = [];
 const repositoryRoot = resolve('.');
@@ -518,7 +522,8 @@ function temporaryArtifact(indexDocument) {
   ].join(''));
   writeFileSync(join(directory, 'client.js'), [
     `const endpoint = ${JSON.stringify(target.endpoint)};`,
-    `const fingerprint = ${JSON.stringify(target.fingerprint)};`
+    `const fingerprint = ${JSON.stringify(target.fingerprint)};`,
+      OWN_SERVER_KEYS_LINE
   ].join('\n'));
   writePrivateArtifactManifest(directory, target, repositoryRoot);
   return directory;
@@ -573,11 +578,31 @@ describe('private artifact runtime public assets', () => {
     writeFileSync(join(directory, 'client.js'), [
       `const endpoint = ${JSON.stringify(privateTarget.endpoint)};`,
       `const fingerprint = ${JSON.stringify(privateTarget.fingerprint)};`,
+      OWN_SERVER_KEYS_LINE,
       `fetch('assets/tgs/UtyanSearch.json');`
     ].join('\n'));
 
     expect(() => auditPrivateArtifact(directory, privateTarget))
     .toThrow(/runtime public asset.*assets\/tgs\/UtyanSearch\.json/i);
+  });
+
+  it.each([
+    ['a test key in its own server key list', `const ownServerKeys = '${ownServerKeysDefinition([
+      ...readOwnServerKeys(),
+      ...readOwnServerKeys(repositoryRoot, ['scripts/fixtures/private-mtproto-public.pem'])
+    ])}';`],
+    ['an own server key list without the reviewed key', `const ownServerKeys = '${ownServerKeysDefinition([])}';`],
+    ['no own server key list', '']
+  ])('rejects an artifact with %s', (_, keyListLine) => {
+    const directory = temporaryArtifact();
+    writeFileSync(join(directory, 'client.js'), [
+      `const endpoint = ${JSON.stringify(privateTarget.endpoint)};`,
+      `const fingerprint = ${JSON.stringify(privateTarget.fingerprint)};`,
+      keyListLine
+    ].join('\n'));
+
+    expect(() => auditPrivateArtifact(directory, privateTarget))
+    .toThrow(/own server key/);
   });
 
   it('copies the wave worker and rejects a missing root worker reference', () => {
@@ -833,7 +858,8 @@ function createArtifactShell(directory, target = privateTarget) {
   ].join(''));
   writeFileSync(join(directory, 'client.js'), [
     `const endpoint = ${JSON.stringify(target.endpoint)};`,
-    `const fingerprint = ${JSON.stringify(target.fingerprint)};`
+    `const fingerprint = ${JSON.stringify(target.fingerprint)};`,
+      OWN_SERVER_KEYS_LINE
   ].join('\n'));
 }
 
@@ -869,7 +895,7 @@ describe('private artifact fonts', () => {
       const source = readFileSync(join(repositoryRoot, 'public/assets/fonts', name));
       const artifact = readFileSync(join(directory, 'assets/fonts', name));
       expect(source.length).toBeGreaterThan(0);
-      expect(artifact).toEqual(source);
+      expect(artifact.equals(source), name).toBe(true);
     }
 
     const server = createServer(express.static(directory, {fallthrough: false}));
@@ -888,9 +914,8 @@ describe('private artifact fonts', () => {
         });
         expect(response.status).toBe(200);
         expect(response.headers.get('content-type')?.split(';')[0]).toBe(mime);
-        expect(Buffer.from(await response.arrayBuffer())).toEqual(
-          readFileSync(join(repositoryRoot, 'public/assets/fonts', name))
-        );
+        const served = Buffer.from(await response.arrayBuffer());
+        expect(served.equals(readFileSync(join(repositoryRoot, 'public/assets/fonts', name))), name).toBe(true);
       }
     } finally {
       await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
@@ -1636,7 +1661,8 @@ describe('private artifact publication attestation', () => {
 
     writeFileSync(join(directory, 'client.js'), [
       `const endpoint = ${JSON.stringify(environment.MTPROTO_PRIVATE_ENDPOINT)};`,
-      `const fingerprint = ${JSON.stringify(manifest.fingerprint)};`
+      `const fingerprint = ${JSON.stringify(manifest.fingerprint)};`,
+      OWN_SERVER_KEYS_LINE
     ].join('\n'));
     manifest.sourceCommit = '0'.repeat(40);
     writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n');

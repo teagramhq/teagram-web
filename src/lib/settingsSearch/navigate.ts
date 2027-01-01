@@ -7,6 +7,7 @@ import {openSectionTab} from './openers';
 import {ROOT_SECTION_ID} from './registry';
 import type {SettingsSearchItem} from './index';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
+import {getAccountSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
 
 /**
  * Opens the section itself, without the tabs above it: iOS pushes the target
@@ -61,6 +62,9 @@ export async function openSettingsDeepLink(path: string, highlight: string, slid
     return false;
   }
 
+  // * the tab can switch accounts while a step is waited for: the next one gets nothing of this link
+  const session = getAccountSession();
+
   // Settings may be open somewhere under the current tab: come back to it rather
   // than opening a second copy — `open` would push the same tab onto the stack
   // again, and one back press would then leave the user in Settings still.
@@ -69,8 +73,16 @@ export async function openSettingsDeepLink(path: string, highlight: string, slid
     return true; // handled: the user chose to stay where they were
   }
 
+  if(isSessionLeaving(session)) {
+    return true;
+  }
+
   const settingsTab = opened || slider.createTab(hotReloadGuard.tabs.AppSettingsTab);
   await settingsTab.open();
+  if(isSessionLeaving(session)) {
+    return true;
+  }
+
   await openSettingsSection(link.sectionId, (highlight as LangPackKey) || link.highlight, settingsTab);
   return true;
 }

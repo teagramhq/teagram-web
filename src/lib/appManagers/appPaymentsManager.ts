@@ -175,39 +175,6 @@ export default class AppPaymentsManager extends AppManager {
     }, {ignoreErrors: true}).catch(noop);
   }
 
-  public checkGiftCode(slug: string) {
-    return this.apiManager.invokeApiSingleProcess({
-      method: 'payments.checkGiftCode',
-      params: {slug},
-      processResult: (checkedGiftCode) => {
-        this.appPeersManager.saveApiPeers(checkedGiftCode);
-        checkedGiftCode.slug = slug;
-
-        if(checkedGiftCode.giveaway_msg_id) {
-          const fromPeerId = checkedGiftCode.from_id && this.appPeersManager.getPeerId(checkedGiftCode.from_id);
-          checkedGiftCode.giveaway_msg_id = this.appMessagesIdsManager.generateMessageId(
-            checkedGiftCode.giveaway_msg_id,
-            !fromPeerId || fromPeerId.isUser() ? undefined : fromPeerId.toChatId()
-          );
-        }
-
-        return checkedGiftCode;
-      }
-    });
-  }
-
-  public applyGiftCode(slug: string) {
-    // return Promise.reject({type: 'PREMIUM_SUB_ACTIVE_UNTIL_1703345751'});
-
-    return this.apiManager.invokeApiSingleProcess({
-      method: 'payments.applyGiftCode',
-      params: {slug},
-      processResult: (updates) => {
-        this.apiUpdatesManager.processUpdateMessage(updates);
-      }
-    });
-  }
-
   public getGiveawayInfo(peerId: PeerId, mid: number) {
     if(isEphemeralMessageId(mid)) {
       return Promise.reject(makeError('MESSAGE_ID_INVALID'));

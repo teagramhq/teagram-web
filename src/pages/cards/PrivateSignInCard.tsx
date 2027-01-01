@@ -1,4 +1,4 @@
-import {createSignal, onCleanup, onMount, Show} from 'solid-js';
+import {createEffect, createSignal, onCleanup, onMount, Show} from 'solid-js';
 
 import Button from '@components/buttonTsx';
 import InputField from '@components/inputField';
@@ -6,20 +6,15 @@ import LanguageChangeButton from '@components/languageChangeButton';
 import MediaHeader from '@components/mediaHeader';
 import PasswordInputField from '@components/passwordInputField';
 import {toastNew} from '@components/toast';
+import {putPreloader} from '@components/putPreloader';
 import {wrapFormattedDuration} from '@components/wrappers/wrapDuration';
-import {
-  getServerSelectionAction,
-  getServerPin,
-  normalizeServerHost,
-  SERVER_LOGIN_USERNAME_KEY,
-  SERVER_REGISTER_AFTER_SELECTION_KEY,
-  SERVER_USERNAME_DRAFT_KEY
-} from '@config/serverSelection';
-import type {ServerSelectionState} from '@config/serverSelection';
+import {getServerSelectionAction, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_RESTORE_FOCUS_KEY} from '@config/serverSelection';
+import {isCarriedInput, isUsernameUnread, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {getActiveServerHost, getActiveTurnstileSiteKey, getRuntimeServerId, isActiveGuestSignUpEnabled, isAutoGuestEnabled} from '@config/serverContext';
-import {DEMO_SERVER_HOST} from '@config/serverSelection';
+import {DEFAULT_SERVER_HOST, DEMO_SERVER_HOST} from '@config/serverSelection';
 import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
 import cancelEvent from '@helpers/dom/cancelEvent';
+import classNames from '@helpers/string/classNames';
 import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
 import formatDuration from '@helpers/formatDuration';
 import focusWhenSettled from '@helpers/dom/focusWhenSettled';
@@ -35,7 +30,9 @@ import {clearAutoGuestResetNotice, hasAutoGuestAttempted, hasAutoGuestResetNotic
 import AuthCard from '@/pages/AuthCard';
 import {CardSpec, useAuthFlow} from '@/pages/authFlow';
 import ServerSelectionField from '@/pages/ServerSelectionField';
+import {createServerFoot} from '@/pages/serverFoot';
 import TurnstileChallenge, {useTurnstileChallenge} from '@/pages/TurnstileChallenge';
+import {RefusedServerLinkLine, useRefusedServerLink} from '@/pages/refusedServerLinkLine';
 import {
   authenticatePrivateUsername,
   getPrivateUsernameRegistrationError,
@@ -48,9 +45,11 @@ import {
 import type {PrivateUsernameRegistration, PrivateUsernameRegistrationMode} from '@/pages/privateUsernameAuth';
 import {markPrivateUsernameLogin} from '@/pages/privateUsernameLoginState';
 import {
+  isChatLinkAddress,
+  noteSignInPress,
   takePrivateUsernameV1InviteFragment,
   subscribeToPrivateUsernameV1InviteFragment,
-  storePrivateUsernameInviteSecretForAccountSwitch,
+  subscribeToRefusedPrivateUsernameInvite,
   takePrivateUsernameInviteSecretFromFragment
 } from '@/pages/privateUsernameInvite';
 import {storePrivateUsernameV1InviteSecretForPassword} from '@/pages/privateUsernameInvitePasswordHandoff';
@@ -62,6 +61,7 @@ if(import.meta.hot) import.meta.hot.accept();
 type Spec = Extract<CardSpec, {name: 'signIn'}>;
 const log = logger('PrivateSignInCard');
 type PrivateUsernameUiError =
+  | 'serverSaveFailed'
   | 'credentials'
   | 'network'
   | 'tooManyAttempts'
@@ -92,16 +92,13 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
   let pendingV1InviteFragment = takePrivateUsernameV1InviteFragment();
   const [v1InviteSecretFromLink, setV1InviteSecretFromLink] = createSignal<InviteSecret>();
   const [v1InviteHostFromLink, setV1InviteHostFromLink] = createSignal<string>();
-  const legacyInviteSecretFromLink = takePrivateUsernameInviteSecretFromFragment();
+  let legacyInviteSecretFromLink = takePrivateUsernameInviteSecretFromFragment();
   const inviteSecretFromLink = () => v1InviteSecretFromLink() || legacyInviteSecretFromLink;
   const turnstile = useTurnstileChallenge();
   const guestSignUpAvailable = isActiveGuestSignUpEnabled();
   const autoGuest = isAutoGuestEnabled();
   const showDemoGuestNotice = autoGuest && guestSignUpAvailable && getActiveServerHost() === DEMO_SERVER_HOST;
-  const serverSelectionAction = getServerSelectionAction();
-  const [serverSelectionState, setServerSelectionState] = createSignal<ServerSelectionState | undefined>(serverSelectionAction?.getState());
-  const serverSelectionPending = () => !!serverSelectionAction &&
-    (serverSelectionState()?.phase !== 'connected' || !!serverSelectionState()?.changing);
+  const server = getServerSelectionAction();
   let termsDialogReturnFocusTarget: HTMLElement | undefined;
   let acceptedTermsId: string | undefined;
   let v1InviteLoadFailed = false;
@@ -158,59 +155,20 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
   usernameInput.autocapitalize = 'none';
   usernameInput.autocomplete = 'off';
   usernameInput.spellcheck = false;
-  let accountFieldsLocked = false;
-  let pendingServerLoginUsername = '';
-  let serverUsernameDraft = '';
-  try {
-    pendingServerLoginUsername = window.sessionStorage.getItem(SERVER_LOGIN_USERNAME_KEY) || '';
-    serverUsernameDraft = window.sessionStorage.getItem(SERVER_USERNAME_DRAFT_KEY) || '';
-    window.sessionStorage.removeItem(SERVER_USERNAME_DRAFT_KEY);
-  } catch{}
-  const resumeServerLogin = !!pendingServerLoginUsername && !serverSelectionPending();
-  const initiallyWaitingForServerSelection = serverSelectionPending();
+  const pendingServerLoginUsername = server ? takeUsernameToSubmit(server.host) : '';
+  const serverUsernameDraft = server ? takeUsernameDraft(server.host) : '';
+  // "Create account" was pressed for the server it is stored with. On another one, say after another tab
+  // saved its own before the reload, it is dropped
   let resumeRegistration = false;
   try {
-    resumeRegistration = window.sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY) === '1' && !serverSelectionPending();
-    if(resumeRegistration) window.sessionStorage.removeItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
+    const pressedFor = window.sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
+    if(pressedFor !== null) window.sessionStorage.removeItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
+    resumeRegistration = !!server && pressedFor === server.host;
   } catch{}
-  let serverSelectionMounted = false;
-  let serverSessionInitialized = false;
-  if(pendingServerLoginUsername) {
-    usernameField.setValueSilently(pendingServerLoginUsername);
-    if(resumeServerLogin) {
-      try {
-        window.sessionStorage.removeItem(SERVER_LOGIN_USERNAME_KEY);
-      } catch{}
-    }
-  } else if(serverUsernameDraft) {
-    usernameField.setValueSilently(serverUsernameDraft);
+  const resumeServerLogin = !!pendingServerLoginUsername;
+  if(pendingServerLoginUsername || serverUsernameDraft) {
+    usernameField.setValueSilently(pendingServerLoginUsername || serverUsernameDraft);
   }
-
-  function syncServerSelectionFields(state = serverSelectionAction?.getState()) {
-    if(state) setServerSelectionState(state);
-    const disabled = accountFieldsLocked;
-    usernameInput.disabled = disabled;
-    if(disabled) {
-      usernameInput.setAttribute('aria-disabled', 'true');
-      usernameInput.tabIndex = -1;
-      usernameInput.setAttribute('aria-describedby', 'server-selection-subtitle');
-    } else {
-      usernameInput.removeAttribute('aria-disabled');
-      usernameInput.removeAttribute('tabindex');
-      usernameInput.removeAttribute('aria-describedby');
-    }
-    usernameField.container.classList.toggle(styles.serverSelectionDisabledField, disabled);
-    if(serverSelectionMounted && state?.phase === 'connected' && !state.changing) {
-      initializeConnectedServer();
-      if(pendingV1InviteFragment && getRuntimeServerId() === 'default') {
-        v1InviteLoadPromise = loadV1InviteFragment(pendingV1InviteFragment);
-      }
-    }
-  }
-
-  const unsubscribeServerSelection = serverSelectionAction?.subscribe(syncServerSelectionFields);
-  syncServerSelectionFields();
-  if(unsubscribeServerSelection) onCleanup(unsubscribeServerSelection);
 
   const displayNameField = new InputField({label: 'Teagram.Registration.DisplayName', plainText: true, autocomplete: 'name'});
   const displayNameInput = displayNameField.input as HTMLInputElement;
@@ -252,6 +210,8 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
   const [inviteSecretEntered, setInviteSecretEntered] = createSignal(false);
   const [inviteSecretFromLinkShown, setInviteSecretFromLinkShown] = createSignal(false);
   const [submitting, setSubmitting] = createSignal(false);
+  // "Next" was pressed and a returning guest is still being restored
+  const [nameWaiting, setNameWaiting] = createSignal(false);
   const [registrationMode, setRegistrationMode] = createSignal<PrivateUsernameRegistrationMode>('closed');
   const [creatingAccount, setCreatingAccount] = createSignal(false);
   const [guestSubmitting, setGuestSubmitting] = createSignal(false);
@@ -263,17 +223,35 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
   const [termsDeclined, setTermsDeclined] = createSignal(false);
   const [turnstileSiteKey, setTurnstileSiteKey] = createSignal<string>();
   const [pendingPasswordUser, setPendingPasswordUser] = createSignal<User>();
-  const [error, setError] = createSignal<PrivateUsernameUiError>();
+  const [error, setError] = createSignal<PrivateUsernameUiError>(isUsernameUnread(true) ? 'serverSaveFailed' : undefined);
   const [inviteHostMismatch, setInviteHostMismatch] = createSignal<string>();
+  const [refusedLink, setRefusedLink] = useRefusedServerLink();
+
+  // The other choice, last on the card. A linked server's tab and an account being added, over the app
+  // or on its own page, keep theirs.
+  const foot = server && !server.locked && !props.overApp && accountNumber === 1 ?
+    createServerFoot(() => {
+      setRefusedLink(undefined);
+      if(!server.change(usernameField.value)) showError('serverSaveFailed');
+    }) : undefined;
+  foot?.button.append(i18n('Teagram.Server.UseAnother'));
+  // "Next" or "Create account" is under way, also while it still waits for the guest restore
+  const underWay = () => submitting() || nameWaiting();
+  createEffect(() => {
+    if(foot) foot.button.disabled = underWay() || guestSubmitting();
+  });
 
   let cancelled = false;
   let activeIdentifier = '';
-  let serverSelectionAbortController: AbortController | undefined;
   let registrationCreateButton: HTMLElement;
   let guestSignUpButton: HTMLElement;
   let cancelFocus: (() => void) | undefined;
   let guestRestorePromise: Promise<boolean> = Promise.resolve(false);
   let guestActionWaiting = false;
+  // a press is taking the visitor off this card, which stays as it is until it is gone
+  let movingOn = false;
+  // takes back what "Next" or "Create account" still waits to send
+  let takeBackSubmit: () => void;
   let guestAuthorized = false;
 
   function getUsernameIssue(username: string): 'invalid' | undefined {
@@ -327,11 +305,13 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
   }
   updateSignInValidity();
 
-  const onInput = () => {
+  const onInput = (event: Event) => {
     updateSignInValidity();
     setError(undefined);
     setGuestFloodWait(undefined);
     setTermsDeclined(false);
+    // a line about a link stays until the visitor edits the name
+    if(!isCarriedInput(event)) setRefusedLink(undefined);
     usernameInput.classList.remove('error');
     usernameInput.removeAttribute('aria-invalid');
     updateRegistrationValidity();
@@ -341,6 +321,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
     setError(undefined);
     setGuestFloodWait(undefined);
     setTermsDeclined(false);
+    setRefusedLink(undefined);
     inviteSecretInput.classList.remove('error');
     inviteSecretInput.removeAttribute('aria-invalid');
     if(event.currentTarget === inviteSecretInput) setInviteSecretFromLinkShown(false);
@@ -364,8 +345,18 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
     }
   });
 
+  // "Please wait…" keeps the button's full colour behind a spinner; `onSubmit` ignores more presses
+  function waitingLabel() {
+    const spinner = document.createElement('span');
+    putPreloader(spinner);
+    const icon = spinner.firstElementChild;
+    // the circle alone: the template's line breaks would read as part of the label
+    icon.replaceChildren(icon.firstElementChild);
+    icon.setAttribute('aria-hidden', 'true');
+    return [icon, 'Please wait…'];
+  }
+
   function lockAccountFields() {
-    accountFieldsLocked = true;
     usernameInput.disabled = true;
     displayNameInput.disabled = true;
     inviteSecretInput.disabled = true;
@@ -447,6 +438,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
       if(cancelled) return;
       await managers.apiManager.setUser(user, true);
       await toIm();
+      movingOn = true;
       setPendingPasswordUser(undefined);
     } catch(error) {
       if(cancelled) return;
@@ -456,6 +448,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
         if(passwordState.current_algo) {
           await managers.apiManager.setUser(user, true);
           await toIm();
+          movingOn = true;
           setPendingPasswordUser(undefined);
           return;
         }
@@ -468,136 +461,71 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
     }
   }
 
-  async function continueWithServer() {
-    if(cancelled || !serverSelectionAction || !serverSelectionPending()) return;
-    const state = serverSelectionAction.getState();
-    if(state.phase === 'checking' || state.phase === 'connecting') return;
-    const knownServer = isPinnedServer(state.host);
-    if(!state.changing && !state.errorKey && !knownServer && !isPrivateUsername(usernameField.value, usernameAppConfig())) return;
-
-    const serverInput = document.querySelector<HTMLInputElement>('#server-address');
-    if(!serverInput) return;
-    if(state.changing) persistServerUsernameDraft();
-    if(usernameField.value) {
-      try {
-        window.sessionStorage.setItem(SERVER_LOGIN_USERNAME_KEY, usernameField.value);
-      } catch{
-        showError('network');
-        return;
-      }
-    } else {
-      try {
-        window.sessionStorage.removeItem(SERVER_LOGIN_USERNAME_KEY);
-      } catch{}
-    }
-
-    serverSelectionAbortController?.abort();
-    const controller = serverSelectionAbortController = new AbortController();
-    try {
-      if(state.errorKey === 'Teagram.Server.KeyMismatch') await serverSelectionAction.continueBlocked();
-      else await serverSelectionAction.select(serverInput.value, controller.signal, serverInput);
-    } finally {
-      if(serverSelectionAbortController === controller) serverSelectionAbortController = undefined;
-    }
-
-    if(serverSelectionAction.getState().phase === 'selecting') {
-      try {
-        window.sessionStorage.removeItem(SERVER_LOGIN_USERNAME_KEY);
-        window.sessionStorage.removeItem(SERVER_USERNAME_DRAFT_KEY);
-      } catch{}
-    }
+  // until every invite opened so far is read
+  async function settleInviteReads() {
+    let read: Promise<void>;
+    while(read !== v1InviteLoadPromise) await (read = v1InviteLoadPromise);
   }
 
-  function isPinnedServer(host: string) {
-    try {
-      return !!getServerPin(normalizeServerHost(host));
-    } catch{
-      return false;
-    }
-  }
-
-  function persistServerUsernameDraft() {
-    try {
-      if(usernameField.value) window.sessionStorage.setItem(SERVER_USERNAME_DRAFT_KEY, usernameField.value);
-      else window.sessionStorage.removeItem(SERVER_USERNAME_DRAFT_KEY);
-    } catch{}
-  }
-
-  async function createAccountAfterServerSelection() {
-    if(!serverSelectionAction || !serverSelectionPending()) {
-      startRegistration();
-      return;
-    }
-    const state = serverSelectionAction.getState();
-    if(state.phase === 'checking' || state.phase === 'connecting' || state.locked) return;
-
-    const serverInput = document.querySelector<HTMLInputElement>('#server-address');
-    if(!serverInput?.value.trim()) return;
-    const v1InviteSecret = v1InviteSecretFromLink();
-    if(v1InviteSecret) {
-      let restored = false;
-      try {
-        const fragmentLinks = await loadFragmentLinks();
-        restored = fragmentLinks.restorePrivateUsernameV1InviteSecretForRetry(v1InviteSecret);
-      } catch(error) {
-        log.error('keeping v1 invite for default-server retry failed', error);
-      }
-      toastNew({langPackKey: restored ? 'Teagram.Invite.DefaultRetry' : 'Teagram.Invite.DefaultRetryUnavailable'});
-      return;
-    }
-    if(inviteSecretFromLink() && !storePrivateUsernameInviteSecretForAccountSwitch(inviteSecretFromLink())) {
-      toastNew({langPackKey: 'Teagram.Invite.RetryUnavailable'});
-      return;
-    }
-    persistServerUsernameDraft();
-    try {
-      window.sessionStorage.setItem(SERVER_REGISTER_AFTER_SELECTION_KEY, '1');
-    } catch{
-      showError('network');
-      return;
-    }
-
-    serverSelectionAbortController?.abort();
-    const controller = serverSelectionAbortController = new AbortController();
-    try {
-      if(state.errorKey === 'Teagram.Server.KeyMismatch') await serverSelectionAction.continueBlocked();
-      else await serverSelectionAction.select(serverInput.value, controller.signal, serverInput);
-    } finally {
-      if(serverSelectionAbortController === controller) serverSelectionAbortController = undefined;
-    }
-
-    if(serverSelectionAction.getState().phase === 'selecting') {
-      try {
-        window.sessionStorage.removeItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
-        window.sessionStorage.removeItem(SERVER_USERNAME_DRAFT_KEY);
-      } catch{}
-    }
-  }
-
+  // "Next" or "Create account" holds the card until it is over, also while nothing is sent yet
   async function onSubmit(event?: Event): Promise<void> {
     if(event) cancelEvent(event);
-    if(cancelled || submitting() || guestSubmitting() || guestActionWaiting) return;
-    if(serverSelectionPending()) {
-      await continueWithServer();
-      return;
-    }
+    if(cancelled || underWay() || guestSubmitting() || guestActionWaiting) return;
     setTermsDeclined(false);
+    setRefusedLink(undefined);
+    noteSignInPress();
+    let takenBack = false;
+    const release = () => {
+      takeBackSubmit = undefined;
+      usernameInput.readOnly = false;
+      setNameWaiting(false);
+    };
+    takeBackSubmit = () => {
+      takenBack = true;
+      guestActionWaiting = false;
+      release();
+      if(!submitting()) return;
+      activeIdentifier = '';
+      setSubmitting(false);
+      updateSignInValidity();
+      turnstile.cancel();
+    };
+    usernameInput.readOnly = true;
+    setNameWaiting(true);
+    try {
+      // the name "Next" was pressed with is the one sent: it stays on the card meanwhile
+      await sendPress(usernameField.value, () => takenBack);
+    } finally {
+      // a press that was taken back has left the card to what came after it. One that leads off the
+      // card leaves it as it is: it is on screen until the next one is there
+      if(!takenBack && !cancelled && !movingOn) release();
+    }
+  }
+
+  // `takenBack` once a newer link has taken the press back, which then does nothing more
+  async function sendPress(username: string, takenBack: () => boolean): Promise<void> {
     guestActionWaiting = true;
     await guestRestorePromise;
+    // a press that was taken back may have a newer one waiting here by now
+    if(takenBack()) return;
     guestActionWaiting = false;
     if(cancelled || guestAuthorized || submitting() || guestSubmitting()) return;
 
     if(pendingV1InviteFragment) {
       if(v1InviteLoadFailed) v1InviteLoadPromise = loadV1InviteFragment(pendingV1InviteFragment);
-      await v1InviteLoadPromise;
+      await settleInviteReads();
+      if(takenBack()) return;
       if(v1InviteLoadFailed) {
         showError('network');
         return;
       }
     }
+    // an invite opened from here on is newer than this press
+    const readAtPress = v1InviteLoadPromise;
 
     const isCreatingAccount = creatingAccount();
-    const username = usernameField.value;
+    // as the card stood at the press: an invite being read closes registration for a moment
+    const mode = registrationMode();
     const appConfig = usernameAppConfig();
     if(!isPrivateUsername(username, appConfig)) return;
 
@@ -614,7 +542,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
         showError('passwordMismatch');
         return;
       }
-      if(registrationMode() === 'invite') {
+      if(mode === 'invite') {
         if(!inviteSecretField.value.trim()) return;
         try {
           const parsedInvite = await parsePrivateUsernameInvite(inviteSecretField.value);
@@ -622,9 +550,10 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
           registrationInviteHost = parsedInvite?.host;
         } catch(error) {
           log.error('parsing private username invite failed', error);
-          showError('network');
+          if(!takenBack()) showError('network');
           return;
         }
+        if(takenBack()) return;
         if(!registrationInviteSecret) {
           showError('malformedInvite');
           return;
@@ -645,43 +574,59 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
       }
     }
 
+    const registration: PrivateUsernameRegistration | undefined = !isCreatingAccount ? undefined : mode === 'invite' ? {
+      mode,
+      inviteSource: registrationInviteSource,
+      displayName: displayNameField.value,
+      password: passwordInput.value,
+      inviteSecret: inviteSecretField.value.trim(),
+      inviteHost: registrationInviteHost,
+      requestTermsAcceptance,
+      updatePasswordSettings: (password: string) => managers.passwordManager.updateSettings({newPassword: password})
+    } : {
+      mode,
+      displayName: displayNameField.value,
+      password: passwordInput.value,
+      requestTermsAcceptance,
+      updatePasswordSettings: (password: string) => managers.passwordManager.updateSettings({newPassword: password})
+    };
+
     termsDialogReturnFocusTarget = isCreatingAccount ? registrationCreateButton : undefined;
     activeIdentifier = username;
-    if(!isCreatingAccount) usernameField.setValueSilently('');
+    // the name stays on the card, read-only, until the next card or an error
+    usernameInput.readOnly = true;
     setHasValidInput(false);
     setError(undefined);
     setGuestFloodWait(undefined);
     setSubmitting(true);
 
     try {
+      await managers.apiManager.allowKeyExchange();
+      if(takenBack()) return;
       if(isCreatingAccount && pendingPasswordUser()) {
+        takeBackSubmit = undefined;
         await finishPendingPasswordSetup();
         return;
       }
 
-      const mode = registrationMode();
-      const registration: PrivateUsernameRegistration | undefined = !isCreatingAccount ? undefined : mode === 'invite' ? {
-        mode,
-        inviteSource: registrationInviteSource,
-        displayName: displayNameField.value,
-        password: passwordInput.value,
-        inviteSecret: inviteSecretField.value.trim(),
-        inviteHost: registrationInviteHost,
-        requestTermsAcceptance,
-        updatePasswordSettings: (password: string) => managers.passwordManager.updateSettings({newPassword: password})
-      } : {
-        mode,
-        displayName: displayNameField.value,
-        password: passwordInput.value,
-        requestTermsAcceptance,
-        updatePasswordSettings: (password: string) => managers.passwordManager.updateSettings({newPassword: password})
-      };
       const result = await authenticatePrivateUsername(
         activeIdentifier,
-        (method, params, options) => options ?
-          managers.apiManager.invokeApi(method as any, params as any, options) :
-          managers.apiManager.invokeApi(method as any, params as any),
-        () => cancelled,
+        (method, params, options) => {
+          const send = () => {
+            // the request has begun: from here on the press can't be taken back
+            takeBackSubmit = undefined;
+            return options ?
+              managers.apiManager.invokeApi(method as any, params as any, options) :
+              managers.apiManager.invokeApi(method as any, params as any);
+          };
+          if(!takeBackSubmit || v1InviteLoadPromise === readAtPress) return send();
+          // a newer invite may take the press back, so nothing is sent before it is read
+          return settleInviteReads().then(() => {
+            if(takenBack() || v1InviteLoadFailed) throw new Error('The press was not sent');
+            return send();
+          });
+        },
+        () => cancelled || takenBack(),
         registration,
         turnstile.request,
         turnstileSiteKey(),
@@ -695,6 +640,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
         },
         appConfig
       );
+      if(takenBack()) return;
       activeIdentifier = '';
 
       switch(result.kind) {
@@ -741,14 +687,16 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
         case 'password':
           const v1InviteSecret = v1InviteSecretFromLink();
           if(v1InviteSecret && !storePrivateUsernameV1InviteSecretForPassword(v1InviteSecret, v1InviteHostFromLink())) {
-            toastNew({langPackKey: 'Teagram.Invite.DefaultRetryUnavailable'});
+            toastNew({langPackKey: 'Teagram.Invite.RetryUnavailable'});
           }
           markPrivateUsernameLogin();
+          movingOn = true;
           navigate({name: 'password'});
           break;
         case 'authorized':
           await managers.apiManager.setUser(result.user, isCreatingAccount);
           await toIm();
+          movingOn = true;
           const authorizedInviteSecret = v1InviteSecretFromLink();
           if(!isCreatingAccount && authorizedInviteSecret) {
             try {
@@ -771,18 +719,22 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
           }
           break;
         case 'error':
-          if(!isCreatingAccount && (result.authKeyRecoveryFailed || result.errorType === 'AUTH_KEY_UNKNOWN' || isPrivateUsernameRateLimitError(result.errorType))) {
-            if(!usernameField.value) usernameField.setValueSilently(username);
-            updateSignInValidity();
-          }
           showError(!isCreatingAccount && isPrivateUsernameRateLimitError(result.errorType) ? 'tooManyAttempts' : 'network');
           break;
       }
-    } catch{
-      if(!cancelled) showError('network');
+    } catch(error) {
+      log.error('private username sign-in failed', error);
+      if(!cancelled && !takenBack()) showError('network');
     } finally {
-      activeIdentifier = '';
-      if(!cancelled) setSubmitting(false);
+      // a press that was taken back has left the card to what came after it
+      if(!takenBack()) {
+        activeIdentifier = '';
+        if(!cancelled) {
+          setSubmitting(false);
+          updateSignInValidity();
+          if(appConfigRefused) loadAppConfig();
+        }
+      }
     }
   }
 
@@ -897,12 +849,40 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
   }
 
   async function tryAsGuest(): Promise<void> {
-    if(!guestSignUpAvailable || cancelled || guestSubmitting() || submitting() || guestActionWaiting) return;
+    if(!guestSignUpAvailable || cancelled || guestSubmitting() || underWay() || guestActionWaiting) return;
     setTermsDeclined(false);
-    guestActionWaiting = true;
-    await guestRestorePromise;
-    guestActionWaiting = false;
-    if(cancelled || guestAuthorized || guestSubmitting() || submitting()) return;
+    setRefusedLink(undefined);
+    noteSignInPress();
+    // the other actions stay off while this one waits to be sent; a newer link takes it back
+    let takenBack = false;
+    takeBackSubmit = () => {
+      takenBack = true;
+      takeBackSubmit = undefined;
+      setGuestSubmitting(false);
+    };
+    setGuestSubmitting(true);
+    const readAtPress = v1InviteLoadPromise;
+    try {
+      await guestRestorePromise;
+      if(takenBack || cancelled || guestAuthorized || submitting()) return;
+      await managers.apiManager.allowKeyExchange();
+      // one still being read may take this back
+      await settleInviteReads();
+      if(takenBack || cancelled) return;
+      if(v1InviteLoadFailed && v1InviteLoadPromise !== readAtPress) {
+        showError('guestNetwork');
+        return;
+      }
+    } catch(error) {
+      log.error('allowing a new key exchange failed', error);
+      if(!takenBack && !cancelled) showError('guestNetwork');
+      return;
+    } finally {
+      if(!takenBack) {
+        takeBackSubmit = undefined;
+        setGuestSubmitting(false);
+      }
+    }
     termsDialogReturnFocusTarget = guestSignUpButton;
     await createGuest();
     if(!cancelled && termsDeclined()) guestSignUpButton.focus();
@@ -917,7 +897,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
   }
 
   function startRegistration() {
-    if(registrationMode() === 'closed' || submitting() || guestSubmitting()) return;
+    if(registrationMode() === 'closed' || underWay() || guestSubmitting()) return;
     if(registrationMode() === 'invite') restoreRetainedV1InviteSecret();
     setCreatingAccount(true);
     setError(undefined);
@@ -930,12 +910,27 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
     updateRegistrationValidity();
   }
 
+  // the button, unlike a form that opens by itself, is the visitor's next action
+  function pressCreateAccount() {
+    setRefusedLink(undefined);
+    startRegistration();
+  }
+
   function restoreRetainedV1InviteSecret() {
     const retainedSecret = v1InviteSecretFromLink();
     if(retainedSecret) {
       inviteSecretField.setValueSilently(retainedSecret);
       setInviteSecretFromLinkShown(true);
     }
+  }
+
+  // the mode the card is in once no invite is being read
+  function applyRegistrationMode() {
+    if(!registrationConfigLoaded) return;
+    const effectiveMode = getEffectiveRegistrationMode();
+    setRegistrationMode(effectiveMode);
+    if(effectiveMode === 'invite') restoreRetainedV1InviteSecret();
+    if(resumeRegistration && configuredRegistrationMode === 'closed') showError('registrationClosed');
   }
 
   async function loadV1InviteFragment(fragment: string) {
@@ -956,6 +951,8 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
         const parsedInvite = await parsePrivateUsernameInvite(fragment);
         if(request !== v1InviteDecodeRequest) return;
         pendingV1InviteFragment = undefined;
+        // refused where it was captured, with its own line
+        if(parsedInvite?.host === DEFAULT_SERVER_HOST && server && !server.locked) return;
         if(!parsedInvite?.host || parsedInvite.host !== getActiveServerHost()) {
           showError('invalidInvite');
           return;
@@ -965,6 +962,8 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
       }
       if(request !== v1InviteDecodeRequest) return;
       if(!secret) return;
+      // the newer action wins: what waits to be sent is not, as the invite opens "Create account"
+      if(!registrationConfigLoaded || configuredRegistrationMode !== 'closed') takeBackSubmit?.();
 
       setV1InviteSecretFromLink(secret);
       setV1InviteHostFromLink(inviteHost);
@@ -982,12 +981,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
     } finally {
       if(request === v1InviteDecodeRequest) {
         v1InviteLoadPending = false;
-        if(registrationConfigLoaded) {
-          const effectiveMode = getEffectiveRegistrationMode();
-          setRegistrationMode(effectiveMode);
-          if(effectiveMode === 'invite') restoreRetainedV1InviteSecret();
-          if(resumeRegistration && configuredRegistrationMode === 'closed') showError('registrationClosed');
-        }
+        applyRegistrationMode();
       }
     }
   }
@@ -1000,8 +994,46 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
   onCleanup(unsubscribeV1Invite);
   if(pendingV1InviteFragment) v1InviteLoadPromise = loadV1InviteFragment(pendingV1InviteFragment);
 
+  // A chat link, or an invite that is refused, is the latest action once it is opened: what waits to
+  // be sent is not, and an invite that has not opened "Create account" is over
+  function supersedeOlderActions() {
+    takeBackSubmit?.();
+    resumeRegistration = false;
+    const unopened = !creatingAccount() && !!inviteSecretFromLink();
+    if(unopened) {
+      legacyInviteSecretFromLink = undefined;
+      setV1InviteSecretFromLink(undefined);
+      setV1InviteHostFromLink(undefined);
+      inviteSecretField.setValueSilently('');
+    }
+    // one still being read, or kept to be read again
+    if(pendingV1InviteFragment) {
+      ++v1InviteDecodeRequest;
+      pendingV1InviteFragment = undefined;
+      v1InviteLoadPending = v1InviteLoadFailed = false;
+    } else if(!unopened) {
+      return;
+    }
+    applyRegistrationMode();
+  }
+
+  onCleanup(subscribeToRefusedPrivateUsernameInvite(supersedeOlderActions));
+
+  function onChatLink() {
+    if(isChatLinkAddress()) supersedeOlderActions();
+  }
+
+  // a navigation the app intercepts has no `hashchange`
+  window.addEventListener('popstate', onChatLink);
+  window.addEventListener('hashchange', onChatLink);
+  onCleanup(() => {
+    window.removeEventListener('popstate', onChatLink);
+    window.removeEventListener('hashchange', onChatLink);
+  });
+
   function returnToSignIn() {
     if(pendingPasswordUser()) return;
+    setRefusedLink(undefined);
     setCreatingAccount(false);
     setError(undefined);
     setGuestFloodWait(undefined);
@@ -1024,6 +1056,8 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
 
   function errorContent() {
     switch(error()) {
+      case 'serverSaveFailed':
+        return i18n('Teagram.Server.SaveFailed');
       case 'credentials':
         return 'invalid username or password';
       case 'network':
@@ -1075,16 +1109,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
     }
   }
 
-  function initializeConnectedServer() {
-    if(serverSessionInitialized || serverSelectionPending()) return;
-    serverSessionInitialized = true;
-    if(initiallyWaitingForServerSelection) {
-      try {
-        resumeRegistration = window.sessionStorage.getItem(SERVER_REGISTER_AFTER_SELECTION_KEY) === '1';
-        if(resumeRegistration) window.sessionStorage.removeItem(SERVER_REGISTER_AFTER_SELECTION_KEY);
-      } catch{}
-    }
-
+  function initializeSession() {
     managers.appStateManager.pushToState('authState', {_: 'authStateSignIn'});
     if(resumeServerLogin || resumeRegistration) {
       guestRestorePromise = Promise.resolve(false);
@@ -1104,14 +1129,23 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
         }
       });
     }
+    loadAppConfig();
+  }
+
+  let appConfigRefused = false;
+  function loadAppConfig() {
+    appConfigRefused = false;
     usernameInput.dataset.privateAuthAppConfigState = 'pending';
     Promise.resolve(managers.apiManager.getAppConfig(true)).then((config) => {
       if(cancelled) return;
       usernameInput.dataset.privateAuthAppConfigState = 'resolved';
       registrationConfigLoaded = true;
       setUsernameAppConfig(config);
+      // new limits send `input`, which is not the visitor's edit: the line about a link stays
+      const refused = refusedLink();
       usernameField.setLengthLimits(config.username_max_length, config.username_min_length);
       displayNameField.setLengthLimits(config.display_name_max_length);
+      setRefusedLink(refused);
       const mode = config.registration_mode;
       configuredRegistrationMode = mode === 'open' || mode === 'invite' ? mode : 'closed';
       usernameInput.dataset.privateAuthRegistrationMode = configuredRegistrationMode;
@@ -1135,35 +1169,44 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
           });
         }
       }
-    }).catch(() => {
+    }).catch((error: {type?: string}) => {
+      log.error('loading the sign-in settings failed', error);
       if(!cancelled) {
         usernameInput.dataset.privateAuthAppConfigState = 'rejected';
         usernameInput.dataset.privateAuthRegistrationMode = 'closed';
         setRegistrationMode('closed');
-        setRegistrationConfigUnavailable(true);
+        // At the server's limit the card stays as it is; "Next" says why, and asks again.
+        appConfigRefused = isPrivateUsernameRateLimitError(error?.type);
+        setRegistrationConfigUnavailable(!appConfigRefused);
       }
     });
   }
 
   onMount(() => {
-    serverSelectionMounted = true;
-    if(serverSelectionPending()) setRestoringGuest(false);
-    initializeConnectedServer();
-    if(!IS_TOUCH_SUPPORTED) {
-      const serverInput = serverSelectionPending() ? document.querySelector<HTMLInputElement>('#server-address') : undefined;
-      cancelFocus = focusWhenSettled(serverInput ?? usernameInput, () => !cancelled);
+    initializeSession();
+    // back from the server field, focus returns to the link that opened it
+    let restoreFocus = false;
+    try {
+      restoreFocus = window.sessionStorage.getItem(SERVER_RESTORE_FOCUS_KEY) === '1';
+      window.sessionStorage.removeItem(SERVER_RESTORE_FOCUS_KEY);
+    } catch(error) {
+      console.error('Could not restore the focus', error);
+    }
+    if(restoreFocus && foot) {
+      cancelFocus = focusWhenSettled(foot.button, () => !cancelled);
+    } else if(!IS_TOUCH_SUPPORTED) {
+      cancelFocus = focusWhenSettled(usernameInput, () => !cancelled);
     }
   });
 
   onCleanup(() => {
-    if(serverSelectionPending()) persistServerUsernameDraft();
     cancelled = true;
     ++v1InviteDecodeRequest;
-    serverSelectionAbortController?.abort();
     turnstile.cancel();
     activeIdentifier = '';
     setPendingPasswordUser(undefined);
-    usernameField.setValueSilently('');
+    // the name that was sent stays on the outgoing card, shown while the next one loads
+    if(!nameWaiting()) usernameField.setValueSilently('');
     displayNameField.setValueSilently('');
     inviteSecretField.setValueSilently('');
     passwordField.setValueSilently('');
@@ -1174,7 +1217,7 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
   return (
     <AuthCard
       class={styles.pageSignIn}
-      hideActiveServer={!!serverSelectionAction}
+      hideActiveServer={!!server}
       header={
         <MediaHeader>
           <MediaHeader.Sticker
@@ -1185,38 +1228,13 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
             }
           />
           <MediaHeader.Title>Teagram</MediaHeader.Title>
-          <MediaHeader.Subtitle class="secondary" id={serverSelectionAction ? 'server-selection-subtitle' : undefined}>
+          <MediaHeader.Subtitle class="secondary">
             {creatingAccount() ? i18n('Teagram.Registration.Subtitle') : 'Sign in with your username'}
           </MediaHeader.Subtitle>
         </MediaHeader>
       }
     >
-      {/* over the app, the tab's server is the one this account is added to: no field to change it, no Change button */}
-      <ServerSelectionField
-        readOnly={creatingAccount() || !!props.overApp}
-        continueLabel="Next"
-        canContinue={() => {
-          const state = serverSelectionAction?.getState();
-          return (!!state?.changing || !!state?.errorKey || (state?.host ? isPinnedServer(state.host) : false) || hasValidInput()) &&
-            !submitting() && !guestSubmitting();
-        }}
-        onContinue={continueWithServer}
-        beforeChange={persistServerUsernameDraft}
-        beforeCancelChange={persistServerUsernameDraft}
-        pendingActions={
-          <Show when={serverSelectionPending() && !creatingAccount()}>
-            <Button
-              class="btn-secondary"
-              disabled={!serverSelectionState()?.host.trim() || !!serverSelectionState()?.locked ||
-                serverSelectionState()?.phase === 'checking' || serverSelectionState()?.phase === 'connecting' ||
-                submitting() || guestSubmitting()}
-              onClick={createAccountAfterServerSelection}
-            >
-              {i18n('Teagram.Registration.CreateAccount')}
-            </Button>
-          </Show>
-        }
-      >
+      <ServerSelectionField>
         {!autoGuestPending() && (
           <>
             {usernameField.container}
@@ -1262,89 +1280,93 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
             )}
           </>
         )}
-        <Show when={!serverSelectionPending()}>
-          <Show when={turnstile.challenge()} keyed>
-            {(challenge) => <TurnstileChallenge {...challenge}/>}
-          </Show>
-          {autoGuestPending() && (
-            <div class={styles.guestLoading} role="status" aria-live="polite">
-              {i18n(restoringGuest() ? 'Teagram.Guest.Restoring' : 'Teagram.Guest.Creating')}
-            </div>
-          )}
-          {error() && !(creatingAccount() && isInlineRegistrationError()) && <div class={styles.errorLabel} role="alert">{errorContent()}</div>}
-          {registrationConfigUnavailable() && !creatingAccount() && (
-            <div class={styles.registrationConfigError} role="status">
-              {i18n('Teagram.Registration.ConfigNetwork')}
-            </div>
-          )}
-          {termsDeclined() && (
-            <div class={styles.registrationConfigError} role="status">
-              {i18n('Teagram.Terms.Declined')}
-            </div>
-          )}
-          {restoringGuest() && !creatingAccount() && !autoGuestPending() && (
-            <div class={styles.guestLoading} role="status" aria-live="polite">
-              {i18n('Teagram.Guest.Restoring')}
-            </div>
-          )}
-          {guestSignUpAvailable && (
-            <p class={styles.guestDisclosure}>{i18n('Teagram.Guest.Disclosure')}</p>
-          )}
-          {!autoGuestPending() && showDemoGuestNotice && (
-            <p class={styles.guestDisclosure}>
-              {i18n('Teagram.Demo.Banner.Title')}{' '}
-              {i18n('Teagram.Demo.Banner.Description')}{' '}
-              <a href="https://web.teagram.io" target="_blank" rel="noopener noreferrer">web.teagram.io</a>
-            </p>
-          )}
-          {!autoGuestPending() && <div class={styles.registrationActions}>
-            {!creatingAccount() ? (
-              <>
-                <Button
-                  class={guestSignUpAvailable ? 'btn-secondary' : 'btn-primary btn-color-primary'}
-                  disabled={!hasValidInput() || submitting() || guestSubmitting()}
-                  onClick={onSubmit}
-                >
-                  {submitting() ? 'Please wait…' : 'Next'}
-                </Button>
-                {guestSignUpAvailable && (
-                  <Button
-                    class="btn-primary btn-color-primary"
-                    aria-label={(guestSubmitting() ? i18n('Teagram.Guest.Creating') :
-                      i18n(autoGuest ? 'Teagram.Guest.StartNew' : 'Teagram.Guest.Try')).textContent || 'Try it as a guest'}
-                    disabled={submitting() || guestSubmitting() || restoringGuest()}
-                    ref={(element) => guestSignUpButton = element}
-                    onClick={tryAsGuest}
-                  >
-                    {guestSubmitting() ? i18n('Teagram.Guest.Creating') : i18n(autoGuest ? 'Teagram.Guest.StartNew' : 'Teagram.Guest.Try')}
-                  </Button>
-                )}
-                {registrationMode() !== 'closed' && (
-                  <Button class="btn-secondary" disabled={submitting() || guestSubmitting()} onClick={startRegistration}>
-                    {i18n('Teagram.Registration.CreateAccount')}
-                  </Button>
-                )}
-              </>
-            ) : (
-              <>
+        <Show when={turnstile.challenge()} keyed>
+          {(challenge) => <TurnstileChallenge {...challenge}/>}
+        </Show>
+        {autoGuestPending() && (
+          <div class={styles.guestLoading} role="status" aria-live="polite">
+            {i18n(restoringGuest() ? 'Teagram.Guest.Restoring' : 'Teagram.Guest.Creating')}
+          </div>
+        )}
+        {error() && !(creatingAccount() && isInlineRegistrationError()) && <div class={styles.errorLabel} role="alert">{errorContent()}</div>}
+        {registrationConfigUnavailable() && !creatingAccount() && (
+          <div class={styles.registrationConfigError} role="status">
+            {i18n('Teagram.Registration.ConfigNetwork')}
+          </div>
+        )}
+        {termsDeclined() && (
+          <div class={styles.registrationConfigError} role="status">
+            {i18n('Teagram.Terms.Declined')}
+          </div>
+        )}
+        <RefusedServerLinkLine link={refusedLink()} host={server?.host}/>
+        {restoringGuest() && !creatingAccount() && !autoGuestPending() && (
+          <div class={styles.guestLoading} role="status" aria-live="polite">
+            {i18n('Teagram.Guest.Restoring')}
+          </div>
+        )}
+        {guestSignUpAvailable && (
+          <p class={styles.guestDisclosure}>{i18n('Teagram.Guest.Disclosure')}</p>
+        )}
+        {!autoGuestPending() && showDemoGuestNotice && (
+          <p class={styles.guestDisclosure}>
+            {i18n('Teagram.Demo.Banner.Title')}{' '}
+            {i18n('Teagram.Demo.Banner.Description')}{' '}
+            <a href="https://web.teagram.io" target="_blank" rel="noopener noreferrer">web.teagram.io</a>
+          </p>
+        )}
+        {!autoGuestPending() && <div class={styles.registrationActions}>
+          {!creatingAccount() ? (
+            <>
+              <Button
+                class={classNames(guestSignUpAvailable ? 'btn-secondary' : 'btn-primary btn-color-primary',
+                  underWay() && styles.serverSelectionProgress)}
+                disabled={!underWay() && (!hasValidInput() || guestSubmitting())}
+                aria-disabled={underWay() ? 'true' : undefined}
+                ref={(element) => element.dataset.handOver = 'next'}
+                onClick={onSubmit}
+              >
+                {underWay() ? waitingLabel() : 'Next'}
+              </Button>
+              {guestSignUpAvailable && (
                 <Button
                   class="btn-primary btn-color-primary"
-                  disabled={!hasValidRegistrationInput() || submitting() || guestSubmitting()}
-                  ref={(element) => registrationCreateButton = element}
-                  onClick={onSubmit}
+                  aria-label={(guestSubmitting() ? i18n('Teagram.Guest.Creating') :
+                    i18n(autoGuest ? 'Teagram.Guest.StartNew' : 'Teagram.Guest.Try')).textContent || 'Try it as a guest'}
+                  disabled={underWay() || guestSubmitting() || restoringGuest()}
+                  ref={(element) => guestSignUpButton = element}
+                  onClick={tryAsGuest}
                 >
-                  {submitting() ? 'Please wait…' : i18n('Teagram.Registration.CreateAccount')}
+                  {guestSubmitting() ? i18n('Teagram.Guest.Creating') : i18n(autoGuest ? 'Teagram.Guest.StartNew' : 'Teagram.Guest.Try')}
                 </Button>
-                {!pendingPasswordUser() && (
-                  <Button class="btn-secondary" disabled={submitting() || guestSubmitting()} onClick={returnToSignIn}>
-                    {i18n('Teagram.Registration.SignIn')}
-                  </Button>
-                )}
-              </>
-            )}
-          </div>}
-          {!autoGuestPending() && !creatingAccount() && getCurrentAccount() === 1 && <LanguageChangeButton />}
-        </Show>
+              )}
+              {registrationMode() !== 'closed' && (
+                <Button class="btn-secondary" disabled={underWay() || guestSubmitting()} onClick={pressCreateAccount}>
+                  {i18n('Teagram.Registration.CreateAccount')}
+                </Button>
+              )}
+            </>
+          ) : (
+            <>
+              <Button
+                class={classNames('btn-primary btn-color-primary', underWay() && styles.serverSelectionProgress)}
+                disabled={!underWay() && (!hasValidRegistrationInput() || guestSubmitting())}
+                aria-disabled={underWay() ? 'true' : undefined}
+                ref={(element) => registrationCreateButton = element}
+                onClick={onSubmit}
+              >
+                {underWay() ? waitingLabel() : i18n('Teagram.Registration.CreateAccount')}
+              </Button>
+              {!pendingPasswordUser() && (
+                <Button class="btn-secondary" disabled={underWay() || guestSubmitting()} onClick={returnToSignIn}>
+                  {i18n('Teagram.Registration.SignIn')}
+                </Button>
+              )}
+            </>
+          )}
+        </div>}
+        {!autoGuestPending() && !creatingAccount() && getCurrentAccount() === 1 && <LanguageChangeButton />}
+        {!autoGuestPending() && !creatingAccount() && foot?.element}
       </ServerSelectionField>
     </AuthCard>
   );

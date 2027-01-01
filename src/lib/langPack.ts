@@ -1,5 +1,6 @@
 import type lang from '@/lang';
 import type langSign from '@/langSign';
+import langBoot from '@/langBoot';
 import langPackLocalVersion from '@/langPackLocalVersion';
 import type {State} from '@config/state';
 import {IS_BETA, MOUNT_CLASS_TO} from '@config/debug';
@@ -156,13 +157,14 @@ namespace I18n {
   let forcedRTL: boolean = Modes.rtl || undefined;
   // * whether forceRTL decided it: the kept rtl flag then leaves it alone
   let forcedRTLByCall = false;
-  // * the kept flags take effect once the page's server is set; a direction already laid out is laid out again
+  // * the direction of the language applied last, which a forced one stands over
+  let languageRTL: boolean;
+  // * the kept flags take effect once the page's server is set; a direction already laid out is laid out again.
+  // * Set before this module loads, they are applied at once, so what this reads is declared above
   onKeptFlagsApplied(() => {
     if(!forcedRTLByCall) forcedRTL = Modes.rtl || undefined;
     if(languageRTL !== undefined) applyDirection(lastRequestedLangCode, languageRTL);
   });
-  // * the direction of the language applied last, which a forced one stands over
-  let languageRTL: boolean;
 
   /** Overrides the language's direction until called with `undefined` (the popup sandbox's switch). */
   export function forceRTL(rtl: boolean | undefined) {
@@ -206,6 +208,29 @@ namespace I18n {
     ]).then(([langPack]) => langPack);
   }
 
+  const SERVER_STRINGS = BOOT_SHELL_STRINGS.filter((key) => key.startsWith('Teagram.Server.'));
+
+  // * a pack stored by an earlier release lacks the server strings added since, and nothing else
+  // * brings them before the next language change. Stored too, so a later difference keeps them
+  async function addMissingServerStrings(langPack: LangPackDifference) {
+    const usable = new Set(langPack.strings.filter((string) => {
+      return string._ !== 'langPackString' || (string.value && string.value !== string.key);
+    }).map((string) => string.key));
+    if(SERVER_STRINGS.every((key) => usable.has(key))) return langPack;
+
+    // their English is in the startup bundle, so there is no chunk to fail on here
+    const missing = formatLocalStrings(langBoot).filter(({key}) => key.startsWith('Teagram.Server.') && !usable.has(key));
+    missing.forEach((string) => (string as LocalLangPackString).local = true);
+    langPack = {...langPack, strings: langPack.strings.concat(missing)};
+    try {
+      await commonStateStorage.set({langPack});
+    } catch(error) {
+      console.error('Could not store the added server strings', error);
+    }
+
+    return langPack;
+  }
+
   export function getCacheLangPackAndApply() {
     return cacheLangPackPromise ||= getCacheLangPack(true).then(async(langPack) => {
       if(!langPack) {
@@ -213,6 +238,7 @@ namespace I18n {
         langPack = await saveLangPack(langPack, false);
       }
 
+      langPack = await addMissingServerStrings(langPack);
       setLangCode(langPack.lang_code);
       applyLangPack(langPack);
       return langPack;
@@ -444,8 +470,8 @@ namespace I18n {
     });
 
     const bootShellStrings = {} as Parameters<typeof saveBootShellStrings>[0];
-    for(const key of BOOT_SHELL_STRINGS) bootShellStrings[key] = format(key, true);
-    saveBootShellStrings(bootShellStrings);
+    for(const key of BOOT_SHELL_STRINGS) bootShellStrings[key] = (strings.get(key) as LangPackString.langPackString)?.value;
+    saveBootShellStrings(bootShellStrings, getIsRTL());
     rootScope.dispatchEventSingle('language_apply');
   }
 
@@ -1045,7 +1071,8 @@ MOUNT_CLASS_TO && (MOUNT_CLASS_TO.I18n = I18n);
 // An edit of the strings, or the version bump every dev-server start writes (watch-lang.js), would otherwise reload
 // every open page of the checkout. This module must stay out of the workers for that: they have no HMR client.
 if(import.meta.hot) {
-  import.meta.hot.accept(['../lang', '../langSign', '../langPackLocalVersion'], ([lang, langSign, version]) => {
+  // `langBoot` is listed for the import of it here; an edit to it reaches the strings as part of `lang`
+  import.meta.hot.accept(['../lang', '../langSign', '../langPackLocalVersion', '../langBoot'], ([lang, langSign, version]) => {
     I18n.applyLocalUpdate({lang: lang as any, langSign: langSign as any, version: version?.default});
   });
 }

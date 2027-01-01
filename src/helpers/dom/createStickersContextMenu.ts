@@ -49,13 +49,13 @@ export default function createStickersContextMenu({
     cleanup: () => void,
     onMenuOpen?: (menu: HTMLElement) => void
   };
-  const verifyFavoriteSticker = async(toAdd: boolean) => {
-    const favedStickers = await (isGif ? rootScope.managers.acknowledged.appGifsManager.getGifs() : rootScope.managers.acknowledged.appStickersManager.getFavedStickersStickers());
-    if(!favedStickers.cached) {
+  const verifySavedGif = async(toAdd: boolean) => {
+    const savedGifs = await rootScope.managers.acknowledged.appGifsManager.getGifs();
+    if(!savedGifs.cached) {
       return false;
     }
 
-    const found = (await favedStickers.result).some((_doc) => _doc.id === doc.id);
+    const found = (await savedGifs.result).some((_doc) => _doc.id === doc.id);
     return toAdd ? !found : found;
   };
 
@@ -113,20 +113,15 @@ export default function createStickersContextMenu({
     onClick: () => showStickersPopup(doc.stickerSetInput, false, chatInput),
     verify: () => !isPack && !isGif
   }, {
-    icon: isGif ? 'gifs' : 'favourites',
-    text: isGif ? 'SaveToGIFs' : 'AddToFavorites',
-    onClick: () => isGif ? rootScope.managers.appGifsManager.saveGif(doc.id, false) : rootScope.managers.appStickersManager.faveSticker(doc.id, false),
-    verify: () => verifyFavoriteSticker(true)
+    icon: 'gifs',
+    text: 'SaveToGIFs',
+    onClick: () => rootScope.managers.appGifsManager.saveGif(doc.id, false),
+    verify: () => isGif && verifySavedGif(true)
   }, {
-    icon: isGif ? 'crossgif' : 'crossstar',
-    text: isGif ? 'Message.Context.RemoveGif' : 'DeleteFromFavorites',
-    onClick: () => isGif ? rootScope.managers.appGifsManager.saveGif(doc.id, true) : rootScope.managers.appStickersManager.faveSticker(doc.id, true),
-    verify: () => verifyFavoriteSticker(false)
-  }, {
-    icon: 'delete',
-    text: 'DeleteFromRecent',
-    onClick: () => rootScope.managers.appStickersManager.saveRecentSticker(doc.id, true),
-    verify: () => verifyRecent?.(target) ?? false
+    icon: 'crossgif',
+    text: 'Message.Context.RemoveGif',
+    onClick: () => rootScope.managers.appGifsManager.saveGif(doc.id, true),
+    verify: () => isGif && verifySavedGif(false)
   }, {
     icon: 'edit',
     text: 'Chat.Send.WithCaption',

@@ -120,6 +120,8 @@ export async function authenticatePrivateUsername(
   if(registration && registration.mode !== 'closed' && !registration.password) return {kind: 'invalidInput'};
   const parsedInvite = registration?.mode === 'invite' ? await parsePrivateUsernameInvite(registration.inviteSecret || '') : undefined;
   if(registration?.mode === 'invite' && !parsedInvite) return {kind: 'invalidInput'};
+  // taken back while the invite was read: no human check is asked for and nothing is sent
+  if(isCancelled()) return {kind: 'cancelled'};
   if(registration?.mode === 'invite' && (registration.inviteSource === 'v1' || parsedInvite?.host)) {
     const inviteIsFragment = isV1PrivateUsernameInvite(registration.inviteSecret || '');
     const inviteHost = inviteIsFragment ? parsedInvite?.host : registration.inviteHost || parsedInvite?.host;

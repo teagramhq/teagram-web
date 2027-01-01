@@ -197,6 +197,75 @@ describe('cross-server profile boot', () => {
     }
   });
 
+  it('waits for a failed invite only while it can still be tried again', async() => {
+    await captureHostedInvite();
+    const targetWindow = {
+      sessionStorage: {clear: vi.fn(), setItem: vi.fn()},
+      opener: window,
+      location: {replace: vi.fn()},
+      close: vi.fn()
+    } as unknown as Window;
+    vi.spyOn(window, 'open').mockReturnValue(targetWindow);
+    handoffMocks.prepare.mockReturnValue({transferTo: vi.fn(async() => false), cancel: vi.fn()});
+    const router = createBootCrossServerRouter('web.teagram.io', createPanelUi());
+    const button = (label: string) => Array.from(document.querySelectorAll('button'))
+    .find((element) => element.textContent === label);
+
+    try {
+      const routing = router.route(HOSTED_INVITE, true);
+      await vi.waitFor(() => expect(button('Confirm and open')).toBeDefined());
+      button('Confirm and open')!.click();
+      await routing;
+      await vi.waitFor(() => expect(button('Try again')).toBeDefined());
+      await expect(router.handedOver()).resolves.toBe(false);
+
+      button('Try again')!.click();
+      await vi.waitFor(() => expect(button('Cancel')).toBeDefined());
+      await expect(router.handedOver()).resolves.toBe(false);
+      button('Cancel')!.click();
+
+      await vi.waitFor(async() => expect(await router.handedOver()).toBe(true));
+    } finally {
+      router.dispose();
+    }
+  });
+
+  it.each(['Cancel', 'Confirm and open'])('stops waiting for a failed invite whose retry a newer link replaced, after "%s"', async(answer) => {
+    await captureHostedInvite();
+    const targetWindow = {
+      sessionStorage: {clear: vi.fn(), setItem: vi.fn()},
+      opener: window,
+      location: {replace: vi.fn()},
+      close: vi.fn()
+    } as unknown as Window;
+    vi.spyOn(window, 'open').mockReturnValue(targetWindow);
+    handoffMocks.prepare
+    .mockReturnValueOnce({transferTo: vi.fn(async() => false), cancel: vi.fn()})
+    .mockReturnValueOnce({transferTo: vi.fn(async() => true), cancel: vi.fn()});
+    const router = createBootCrossServerRouter('web.teagram.io', createPanelUi());
+    const button = (label: string) => Array.from(document.querySelectorAll('button'))
+    .find((element) => element.textContent === label);
+
+    try {
+      const routing = router.route(HOSTED_INVITE, true);
+      await vi.waitFor(() => expect(button('Confirm and open')).toBeDefined());
+      button('Confirm and open')!.click();
+      await routing;
+      await vi.waitFor(() => expect(button('Try again')).toBeDefined());
+
+      history.replaceState(history.state, '', `/${SECOND_HOSTED_INVITE}`);
+      const later = router.route(SECOND_HOSTED_INVITE, true);
+      await vi.waitFor(() => expect(button('Confirm and open')).toBeDefined());
+      expect(button('Try again')).toBeUndefined();
+      button(answer)!.click();
+      await later;
+
+      await vi.waitFor(async() => expect(await router.handedOver()).toBe(true));
+    } finally {
+      router.dispose();
+    }
+  });
+
   it('reports a pending transfer failure after router invalidation without silently discarding the invite', async() => {
     const capture = await captureHostedInvite();
     const ui = createPanelUi();
@@ -376,6 +445,8 @@ describe('cross-server profile boot', () => {
       rejectFirstTransfer!();
       await vi.waitFor(() => expect(capture.getCapturedPrivateUsernameInvite()).toBe(SECOND_HOSTED_INVITE));
       expect(document.querySelector('[data-title="Open link on another server"]')).not.toBeNull();
+      // the failure still waits to be told
+      await expect(router.handedOver()).resolves.toBe(false);
 
       Array.from(document.querySelectorAll('button'))
       .find((button) => button.textContent === 'Cancel')!.click();
@@ -420,6 +491,17 @@ describe('cross-server profile boot', () => {
       expect(ui.errors.some((message) => message.includes('identity changed'))).toBe(true);
       expect(Array.from(document.querySelectorAll('button'))
       .some((button) => button.textContent === 'Try again')).toBe(false);
+      // the failure is told on this page, so a reload must not take it away
+      await expect(router.handedOver()).resolves.toBe(false);
+
+      // a newer link's panel takes the failure's place, which leaves nothing to keep the page for
+      history.replaceState(history.state, '', `/${SECOND_HOSTED_INVITE}`);
+      const later = router.route(SECOND_HOSTED_INVITE, true);
+      await vi.waitFor(() => expect(document.querySelector('[data-title="Open link on another server"]')).not.toBeNull());
+      Array.from(document.querySelectorAll('button'))
+      .find((button) => button.textContent === 'Cancel')!.click();
+      await expect(later).resolves.toBe(false);
+      await expect(router.handedOver()).resolves.toBe(true);
       expect(handoffMocks.prepare).toHaveBeenCalledOnce();
     } finally {
       router.dispose();

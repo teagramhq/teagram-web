@@ -74,7 +74,9 @@ const SECTION_ICONS = {
  */
 const PROCESSOR_PATHS = new Set([
   '', 'edit/birthday', 'edit/add-account', 'emoji-status', 'saved-messages', 'ton',
-  'my-profile/posts/all-stories', 'my-profile/archived-posts'
+  'my-profile/posts/all-stories', 'my-profile/archived-posts',
+  // settings the server does not have: the processor says so
+  ...require('./in/removed-settings-links.json')
 ]);
 
 // Paths whose Web K column names the row but not the tab behind it (the text is
@@ -84,10 +86,7 @@ const LINK_OVERRIDES = {
   // except the paths under `edit/` that are not fields at all
   'edit': 'AppEditProfileTab',
   'edit/log-out': 'AppSettingsTab',
-  'profile-photo': 'AppEditProfileTab',
-  'privacy/forwards': 'AppPrivacyForwardMessagesTab',
-  'privacy/voice': 'AppPrivacyVoicesTab',
-  'privacy/messages': 'AppPrivacyMessagesTab'
+  'profile-photo': 'AppEditProfileTab'
 };
 
 /**
@@ -105,11 +104,8 @@ const LINK_HIGHLIGHTS = {
   'notifications/groups': 'NotificationsGroups',
   'notifications/groups/show': 'NotificationsForGroups',
   'notifications/channels/show': 'NotificationsForChannels',
-  'notifications/new-contacts': 'ContactJoined',
-  'privacy/calls/p2p': 'PrivacyP2PHeader',
   'privacy/passcode/change': 'PasscodeLock.ChangePasscode',
   'privacy/passcode/auto-lock': 'PasscodeLock.AutoLock',
-  'privacy/messages/set-price': 'PaidMessages.SetPrice',
   'appearance/themes': 'ColorTheme',
   'appearance/stickers-and-emoji/emoji/suggest': 'GeneralSettings.EmojiPrediction'
 };
@@ -234,7 +230,7 @@ const findI18nKey = (node) => {
  */
 const collectLangKeys = () => {
   const keys = new Map();
-  for(const file of ['lang.ts', 'langSign.ts']) {
+  for(const file of ['lang.ts', 'langBoot.ts', 'langSign.ts']) {
     babel.traverse(parseFile(path.join(SRC, file)), {
       VariableDeclarator(p) {
         if(p.node.id.type !== 'Identifier' || p.node.init?.type !== 'ObjectExpression') return;

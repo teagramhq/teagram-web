@@ -1,3 +1,4 @@
+import {getAccountSession, isSessionLeaving} from '@lib/accounts/getCurrentAccount';
 import type AppMediaViewerBase from '@components/mediaViewer/base';
 import {createPaymentPopup} from '@components/popups/payment';
 import showPeerPopup from '@components/popups/peer';
@@ -5,6 +6,8 @@ import {showPickUser3Popup, showSharingPicker2Popup} from '@components/popups/pi
 import showStickersPopup from '@components/popups/stickers';
 import {toastNew, hideToast} from '@components/toast';
 import showFeatureUnavailableToast from '@components/featureUnavailableToast';
+import removedSettingsLinks from '../scripts/in/removed-settings-links.json';
+import {withLanguageScreen} from '@lib/languageScreen';
 import {MOUNT_CLASS_TO} from '@config/debug';
 import addAnchorListener, {listenForMaskedAnchorAuxClicks} from '@helpers/addAnchorListener';
 import assumeType from '@helpers/assumeType';
@@ -837,7 +840,46 @@ export class InternalLinkProcessor {
         // (`tg://settings/privacy/phone-number/`) and the generated index strips
         // them, so a path has to arrive here the same way it was addressed there
         const path = pathnameParams.join('/').replace(/\/$/, '');
+        // settings the server does not have
+        if(removedSettingsLinks.includes(path) || removedSettingsLinks.includes(`${path}?highlight=${uriParams.highlight}`)) {
+          return showFeatureUnavailableToast();
+        }
+
+        // * what the link opens, and what it says, is for the account it was opened on
+        const session = getAccountSession();
+
+        // Every section the settings search indexes is addressable — see
+        // @lib/settingsSearch/link. Imported lazily to keep the index out of
+        // the startup bundle.
+        const openSettingsPath = () => {
+          return import('@lib/settingsSearch/navigate').then(async({openSettingsDeepLink}) => {
+            if(isSessionLeaving(session)) return;
+            if(!await openSettingsDeepLink(path, uriParams.highlight, appSidebarLeft) && !isSessionLeaving(session)) {
+              showUnsupportedLinkToast();
+            }
+          }).catch((err) => {
+            // * a switch of account drops the requests of the one left
+            if((err as ApiError)?.type !== 'MIDDLEWARE') console.error('settings link failed', path, err);
+            if(isSessionLeaving(session)) return;
+            showUnsupportedLinkToast();
+          });
+        };
+
         switch(path) {
+          // the Language screen follows the server (see @lib/languageScreen)
+          case 'language':
+          case 'language/show-button':
+          case 'language/do-not-translate':
+          case 'language/translate-chats': {
+            // * a translation control is named by the path, or by the highlight of a copied link
+            const control = {
+              'language/show-button': 'ShowTranslateButton',
+              'language/do-not-translate': 'DoNotTranslate',
+              'language/translate-chats': 'ShowTranslateChatButton'
+            }[path as string] ?? uriParams.highlight;
+            return withLanguageScreen(control, (offered) => offered ? openSettingsPath() : showFeatureUnavailableToast());
+          }
+
           case '':
             // reuse the open Settings instead of stacking a second one
             return (appSidebarLeft.getTab(AppSettingsTab) || appSidebarLeft.createTab(AppSettingsTab)).open();
@@ -899,8 +941,6 @@ export class InternalLinkProcessor {
 
           // destinations that are a screen of their own: tdesktop opens the
           // Premium and Credits sections, and ours live in popups
-          case 'premium':
-            return showPremiumPopup();
           case 'stars':
             return showStarsPopup();
           case 'stars/gift':
@@ -908,8 +948,6 @@ export class InternalLinkProcessor {
           // what these open the server does not have
           case 'edit/birthday':
           case 'edit/channel':
-          case 'send-gift':
-          case 'send-gift/self':
           case 'my-profile/posts/all-stories':
           case 'my-profile/archived-posts':
             return showFeatureUnavailableToast();
@@ -931,14 +969,7 @@ export class InternalLinkProcessor {
             });
 
           default:
-            // Every section the settings search indexes is addressable — see
-            // @lib/settingsSearch/link. Imported lazily to keep the index out of
-            // the startup bundle.
-            return import('@lib/settingsSearch/navigate').then(async({openSettingsDeepLink}) => {
-              if(!await openSettingsDeepLink(path, uriParams.highlight, appSidebarLeft)) {
-                showUnsupportedLinkToast();
-              }
-            }).catch((err) => console.error('settings link failed', path, err));
+            return openSettingsPath();
         }
       }
     });

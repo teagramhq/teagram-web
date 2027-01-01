@@ -1,4 +1,5 @@
 import {describe, expect, it} from 'vitest';
+import getDeviceName from '@helpers/deviceName';
 import getSessionPlatformIcon from '@helpers/sessionPlatformIcon';
 import {Authorization} from '@layer';
 
@@ -23,6 +24,23 @@ function makeAuthorization(overrides: Partial<Authorization.authorization> = {})
 }
 
 describe('session platform icon', () => {
+  const windows = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36';
+
+  it.each([
+    ['Edge', windows + ' Edg/140.0.0.0'],
+    ['another browser', windows + ' OPR/120.0.0.0'],
+    ['Edge on an unnamed system', 'Mozilla/5.0 (Unknown) Edg/140.0.0.0']
+  ])('keeps the web icon of %s after it reconnects under its short name', (_, userAgent) => {
+    const icon = (device_model: string) => getSessionPlatformIcon(makeAuthorization({
+      api_id: 424242,
+      system_version: 'Win32',
+      device_model
+    }));
+
+    expect(icon(userAgent)).toBe('web_filled');
+    expect(icon(getDeviceName(userAgent))).toBe('web_filled');
+  });
+
   it('picks the desktop OS by platform, not by the api_id alone', () => {
     const desktop = (platform: string) => getSessionPlatformIcon(makeAuthorization({
       api_id: 2040,

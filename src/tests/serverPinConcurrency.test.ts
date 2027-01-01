@@ -71,4 +71,20 @@ describe('custom server pin writes', () => {
     await expect(writeServerPin(discovered('a'.repeat(64)))).rejects.toThrow(/safely confirm this server/i);
     expect(localStorage.getItem(SERVER_PINS_KEY)).toBeNull();
   });
+
+  it('writes nothing for a confirmation that was cancelled while it waited for the lock', async() => {
+    const locks = serializedLocks();
+    vi.stubGlobal('navigator', {locks});
+    let release: () => void;
+    void locks.request('teagram.server-pins.v1', () => new Promise<void>((resolve) => release = resolve));
+    await vi.waitFor(() => expect(release).toBeDefined());
+    const controller = new AbortController();
+    const writing = writeServerPin(discovered('a'.repeat(64)), controller.signal);
+
+    controller.abort();
+    release();
+
+    await expect(writing).rejects.toThrow(/abort/i);
+    expect(localStorage.getItem(SERVER_PINS_KEY)).toBeNull();
+  });
 });

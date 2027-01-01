@@ -7,7 +7,6 @@ import I18n, {i18n} from '@lib/langPack';
 import {NULL_PEER_ID} from '@appManagers/constants';
 import SearchIndex from '@lib/searchIndex';
 import Languages from '@lib/tinyld/languages';
-import usePremium from '@stores/premium';
 import ButtonMenuToggle from '@components/buttonMenuToggle';
 import Icon from '@components/icon';
 import showPickUserPopup from '@components/popups/pickUser';
@@ -20,7 +19,6 @@ import {toastNew} from '@components/toast';
 import {usePeer} from '@stores/peers';
 import {Chat as MTChat} from '@layer';
 import TopbarPlate, {createTopbarPlate, TopbarPlateController} from '@components/chat/topbarPlate';
-import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 
 export function pickLanguage<T extends boolean>(
   multi?: T,
@@ -120,7 +118,6 @@ function TranslationPlateBody(props: {
   const i = new I18n.IntlElement({key: 'DoNotTranslateLanguage'});
 
   const peerTranslation = createMemo(() => usePeerTranslation(props.peerId()));
-  const isPremium = usePremium();
 
   createEffect(() => {
     i.compareAndUpdate({args: [i18n(`Language.${peerTranslation().peerLanguage()}`)]});
@@ -138,8 +135,7 @@ function TranslationPlateBody(props: {
       onClick: async() => {
         const iso2 = await pickLanguage(false);
         peerTranslation().setLanguage(iso2);
-      },
-      verify: isPremium
+      }
     }, {
       icon: 'hand',
       textElement: i.element,
@@ -147,7 +143,6 @@ function TranslationPlateBody(props: {
         const [_, setAppSettings] = useAppSettings();
         setAppSettings('translations', 'doNotTranslate', (arr) => [...arr, peerTranslation().peerLanguage()]);
       },
-      verify: isPremium,
       separatorDown: true
     }, {
       icon: 'crossround',
@@ -171,10 +166,6 @@ function TranslationPlateBody(props: {
       <TopbarPlate.PrimaryButton
         onClick={() => {
           const translation = peerTranslation();
-          if(!translation.canTranslate()) {
-            hotReloadGuard.showPremiumPopup({feature: 'translations'});
-            return;
-          }
           translation.toggle(!translation.enabled());
         }}
       >

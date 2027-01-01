@@ -21,28 +21,16 @@ vi.mock('@config/serverHost', () => ({
   PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_KEY: 'private-invite-account-profile',
   hasPrivateUsernameInviteAccountProfileContext: () => !!sessionStorage.getItem('private-invite-account-profile-context'),
   normalizeServerHost: (host: string) => host,
+  isOwnServerHost: (host: string) => host === 'web.teagram.io' || host === 'server.teagram.io',
   hasCrossServerProfileContext: () => false
 }));
-vi.mock('@config/serverSelection', () => ({
-  ACTIVE_SERVER_ID_KEY: 'active-server-id',
-  DEFAULT_SERVER_HOST: 'web.teagram.io',
-  SERVER_CHOICE_KEY: 'server-choice',
-  SERVER_TARGET_KEY: 'server-target',
-  cleanServerHost: vi.fn(),
-  forgetServer: vi.fn(),
-  formatServerKeyId: vi.fn(),
-  formatSPKIFingerprint: vi.fn(),
+vi.mock('@config/serverSelection', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@config/serverSelection')>(),
   getServerConnectSources: () => ['https:', 'wss:'],
-  getServerPin: vi.fn(),
   getSavedServerTarget: handoffMocks.getSavedServerTarget,
-  getServerProfileId: vi.fn(),
   isServerSelectionOrigin: handoffMocks.isServerSelectionOrigin,
-  normalizeServerHost: vi.fn(),
   pinMatches: handoffMocks.pinMatches,
   resolveServerProfile: handoffMocks.resolveProfile,
-  setServerSelectionAction: vi.fn(),
-  storeSavedServerTarget: vi.fn(),
-  websocketConnectionFailureMessage: vi.fn((host: string) => `${host} is unreachable`),
   writeServerPin: vi.fn()
 }));
 vi.mock('@helpers/privateUsernameInviteHandoff', () => ({
@@ -52,13 +40,33 @@ vi.mock('@helpers/privateUsernameInviteHandoff', () => ({
   preparePrivateUsernameInviteAccountHandoff: vi.fn()
 }));
 vi.mock('@lib/langPack', () => ({i18n: () => ''}));
-vi.mock('@config/modes', () => ({default: {}, applyServerKeptFlags: () => {}, onKeptFlagsApplied: () => {}}));
+vi.mock('@config/modes', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@config/modes')>(),
+  applyServerKeptFlags: () => {}
+}));
 vi.mock('@components/putPreloader', () => ({putPreloader: vi.fn()}));
 vi.mock('@components/serverEndpointDetails', () => ({createServerEndpointBlock: vi.fn()}));
 vi.mock('../index', () => {
   handoffMocks.importApp();
   return {};
 });
+
+// the pinned and presented keys, and a way to close them that accepts neither
+async function expectIdentityChange() {
+  const selector = '[role="dialog"][aria-labelledby^="boot-dialog-title"]';
+  const dialog = await vi.waitFor(() => {
+    const element = document.querySelector(selector);
+    expect(element).not.toBeNull();
+    return element;
+  });
+  expect(dialog.textContent).toContain('Server identity changed');
+  expect(dialog.textContent).toContain('aaaa-aaaa');
+  expect(dialog.textContent).toContain('bbbb-bbbb');
+  expect([...dialog.querySelectorAll('button')].map((button) => button.textContent)).toEqual(['Cancel']);
+  dialog.querySelector('button').click();
+  expect(document.querySelector(selector)).toBeNull();
+  expect(document.body.textContent).toContain('This server no longer matches the identity pinned in this browser');
+}
 
 describe('bootstrap private username invite account handoff', () => {
   afterEach(() => {
@@ -125,8 +133,7 @@ describe('bootstrap private username invite account handoff', () => {
       pin: profilePin
     }));
     const captureBootstrap = await import('@helpers/privateUsernameInviteAccountHandoff');
-    expect(captureBootstrap.hasPrivateUsernameInviteAccountHandoff()).toBe(true);
-    expect(captureBootstrap.takePrivateUsernameInviteAccountProfileContext()).toEqual({
+    expect(captureBootstrap.takePrivateUsernameInviteAccountProfileContext(transferId)).toEqual({
       host: 'chat.example',
       id: profileId,
       pin: profilePin
@@ -231,14 +238,17 @@ describe('bootstrap private username invite account handoff', () => {
       id: `custom-${'a'.repeat(64)}`,
       pin: profilePin
     }));
-    handoffMocks.resolveProfile.mockRejectedValue(new TypeError('Failed to fetch'));
+    // as `fetchServerDiscovery` reports a request that did not get through
+    const {ServerUnreachableError} = await import('@config/serverSelection');
+    handoffMocks.resolveProfile.mockRejectedValue(new ServerUnreachableError('Failed to fetch'));
 
     const {startBootstrap} = await import('@/bootstrap');
     await startBootstrap();
 
     expect(handoffMocks.reject).not.toHaveBeenCalled();
     expect(handoffMocks.capture).not.toHaveBeenCalled();
-    expect(document.body.textContent).toContain('Could not reach chat.example');
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Could not connect to this server. Check your connection, then try again.'));
+    expect(document.body.textContent).toContain('Server: chat.example');
   });
 
   it('does not terminally reject the invite when the confirmed server WebSocket is unavailable', async() => {
@@ -287,7 +297,7 @@ describe('bootstrap private username invite account handoff', () => {
 
     expect(handoffMocks.reject).not.toHaveBeenCalled();
     expect(handoffMocks.capture).not.toHaveBeenCalled();
-    expect(document.body.textContent).toContain('chat.example is unreachable');
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Could not connect to this server. Check your connection, then try again.'));
   });
 
   it('rejects a reserved invite opened on a different configured build host as for another server', async() => {
@@ -332,7 +342,12 @@ describe('bootstrap private username invite account handoff', () => {
       id: `custom-${'a'.repeat(64)}`,
       pinState: 'mismatch',
       pin: {host: 'chat.example', endpoint: 'wss://chat.example/apiws', dc_id: 1, key_fingerprint: 'a'.repeat(64)},
-      server: {host: 'chat.example', id: `custom-${'a'.repeat(64)}`, target: {mode: 'private', endpoint: 'wss://chat.example/apiws'}}
+      server: {
+        host: 'chat.example',
+        id: `custom-${'a'.repeat(64)}`,
+        target: {mode: 'private', endpoint: 'wss://chat.example/apiws'},
+        spkiFingerprint: 'b'.repeat(64)
+      }
     });
     handoffMocks.reject.mockResolvedValue(true);
 
@@ -342,10 +357,33 @@ describe('bootstrap private username invite account handoff', () => {
 
       expect(handoffMocks.reject).toHaveBeenCalledWith(window, 'server-identity-mismatch');
       expect(handoffMocks.capture).not.toHaveBeenCalled();
+      await expectIdentityChange();
     } finally {
       window.name = '';
       history.replaceState(history.state, '', '/');
     }
+  });
+
+  it('shows both keys on a site locked to a server whose key changed, with nothing to accept', async() => {
+    const pin = {host: 'chat.example', endpoint: 'wss://chat.example/apiws', dc_id: 1, key_fingerprint: 'a'.repeat(64)};
+    handoffMocks.fetchConfig.mockResolvedValue({server: 'chat.example', autoGuest: false} as never);
+    handoffMocks.resolveProfile.mockResolvedValue({
+      id: `custom-${'a'.repeat(64)}`,
+      pinState: 'mismatch',
+      pin,
+      server: {
+        host: 'chat.example',
+        id: `custom-${'a'.repeat(64)}`,
+        target: {mode: 'private', endpoint: pin.endpoint},
+        spkiFingerprint: 'b'.repeat(64)
+      }
+    });
+
+    const {startBootstrap} = await import('@/bootstrap');
+    await startBootstrap();
+
+    await expectIdentityChange();
+    expect(handoffMocks.importApp).not.toHaveBeenCalled();
   });
 
   it('rejects a deferred invite with a non-retryable reason when no build target exists', async() => {

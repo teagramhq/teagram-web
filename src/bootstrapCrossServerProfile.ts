@@ -1,5 +1,5 @@
 import type {CrossServerProfileContext} from '@lib/crossServerFragment';
-import type {DiscoveredServer, ServerSelectionAction, ServerSelectionState} from '@config/serverSelection';
+import {OwnServerKeyError, type DiscoveredServer, type ServerSelectionAction} from '@config/serverSelection';
 import {CROSS_SERVER_PROFILE_CONTEXT_KEY} from '@config/serverHost';
 import {clearCrossServerProfileFragment, readCrossServerProfileContext} from '@lib/crossServerFragment';
 
@@ -13,16 +13,20 @@ type Dependencies = {
   setActiveContext: (id: string, host: string, target: DiscoveredServer['target'], discovered?: DiscoveredServer) => void,
   setConnectPolicy: (host: string, target?: DiscoveredServer['target'], enforceInCurrentDocument?: boolean) => void,
   setServerSelectionAction: (action?: ServerSelectionAction) => void,
-  createServerSelectionAction: (
-    initial: ServerSelectionState,
-    initialActiveHost?: string,
-    keepDefaultInviteInDocument?: boolean,
-    onSelected?: (host: string, id: string, server: DiscoveredServer, signal: AbortSignal) => Promise<void>
-  ) => ServerSelectionAction,
+  createAppAction: (host: string, locked?: boolean) => ServerSelectionAction,
   startPrivateUsernameInviteHandoff: () => Promise<unknown>,
   rejectPendingPrivateUsernameInviteHandoff: (reason?: 'server-identity-mismatch') => Promise<unknown>,
   importApp: () => Promise<unknown>,
-  startSelectionApp: (action: ServerSelectionAction) => Promise<void>
+  // a card stands by, unseen, to say that the app or its first card did not load
+  standBy: (host: string) => Promise<void>,
+  openedLinkSinceStartup: () => boolean,
+  // the card with the linked server fixed in it; resolves to the function that checks it. "refused"
+  // is a key this tab has just been shown: the card then says so, and checks again at "Try again"
+  startLinkedSelection: (
+    host: string,
+    onSelected: (host: string) => Promise<boolean | void | OwnServerKeyError>,
+    refused?: OwnServerKeyError
+  ) => Promise<(givenUp: () => void) => Promise<unknown>>
 };
 
 export async function bootCrossServerProfileContext(dependencies: Dependencies) {
@@ -42,11 +46,13 @@ export async function bootCrossServerProfileContext(dependencies: Dependencies) 
 export async function bootCrossServerProfile(context: CrossServerProfileContext, dependencies: Dependencies) {
   const {host} = context;
   const {bootCrossServerProfile: boot} = await import('@lib/crossServerFragmentBoot');
+  let refused: OwnServerKeyError;
   await boot(context, {
     showPanel: dependencies.showPanel,
     createButton: dependencies.createButton,
     addError: dependencies.addError,
     setPolicy: dependencies.setServerSelectionPolicy,
+    openedLink: dependencies.openedLinkSinceStartup,
     async restore() {
       try {
         const profile = await dependencies.resolveServerProfile(host);
@@ -57,20 +63,23 @@ export async function bootCrossServerProfile(context: CrossServerProfileContext,
         if(profile.pinState === 'match' && await dependencies.probeWebSocket(profile.server.target.endpoint)) {
           dependencies.setActiveContext(profile.id, host, profile.server.target, profile.server);
           dependencies.setConnectPolicy(host, profile.server.target, true);
-          dependencies.setServerSelectionAction(dependencies.createServerSelectionAction({phase: 'connected', host, locked: true}, host));
+          dependencies.setServerSelectionAction(dependencies.createAppAction(host, true));
+          await dependencies.standBy(host);
           await dependencies.startPrivateUsernameInviteHandoff();
           await dependencies.importApp();
           return true;
         }
       } catch(error) {
         console.error('Could not restore the linked server profile', error);
+        if(error instanceof OwnServerKeyError) refused = error;
       }
       return false;
     },
-    async startSelection(onSelected) {
-      const action = dependencies.createServerSelectionAction({phase: 'checking', host, locked: true}, undefined, false, onSelected);
-      await dependencies.startSelectionApp(action);
-      return action.select;
-    }
+    startSelection: (onSelected) => dependencies.startLinkedSelection(host, async(selected) => {
+      // only what this switch is shown: an earlier refusal is not its answer
+      refused = undefined;
+      const switched = await onSelected(selected);
+      return switched === false && refused ? refused : switched;
+    }, refused)
   });
 }

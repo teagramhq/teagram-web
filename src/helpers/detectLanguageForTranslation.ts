@@ -8,6 +8,7 @@ export default async function detectLanguageForTranslation(text: string): Promis
   if(
     !text ||
     !appSettings.translations.showInMenu ||
+    appState.appConfig.freeze_since_date ||
     appState.appConfig.translations_manual_enabled !== 'enabled'
   ) return;
   const language = await detectLanguage(text);

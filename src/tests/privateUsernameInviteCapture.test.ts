@@ -306,3 +306,24 @@ test('flags a stored invite retry for signed-in startup', async() => {
   expect(window.sessionStorage.getItem('teagram-invite-secret')).toBeNull();
   expect((window as any).__teagramPrivateUsernameInvitePending).toBeUndefined();
 });
+
+test('tells that an invite without a host, captured before the app loaded, was not opened on another server', async() => {
+  window.history.replaceState(window.history.state, '', `/${HANDOFF_FRAGMENT}`);
+  const capture = await import('@/helpers/capturePrivateUsernameInvite');
+  const {setActiveServerContext} = await import('@config/activeServer');
+  const {setServerSelectionAction} = await import('@config/serverSelection');
+  const {getRefusedServerLink} = await import('@helpers/refusedServerLink');
+  setActiveServerContext(`custom-${'a'.repeat(64)}`, 'chat.example', {mode: 'telegram'});
+  setServerSelectionAction({host: 'chat.example', change: () => true});
+
+  try {
+    await import('@/pages/privateUsernameInvite');
+
+    expect(capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+    expect(getRefusedServerLink('chat.example', true)).toBe('Teagram.Server.LinkRefused');
+  } finally {
+    setServerSelectionAction(undefined);
+    Object.keys(window).filter((key) => key.startsWith('__TEAGRAM_ACTIVE_'))
+    .forEach((key) => delete (window as any)[key]);
+  }
+});

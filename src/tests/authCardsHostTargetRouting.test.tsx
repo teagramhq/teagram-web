@@ -26,7 +26,8 @@ const mocks = vi.hoisted(() => ({
   sessionDelete: vi.fn(),
   navigateCard: vi.fn(),
   bootstrapIm: vi.fn(),
-  privateCardImportError: undefined as Error | undefined
+  privateCardImportError: undefined as Error | undefined,
+  passwordCardLoads: undefined as Promise<void> | undefined
 }));
 
 vi.mock('@config/mtprotoTarget', () => ({
@@ -187,7 +188,8 @@ vi.mock('@lib/rootScope', () => ({
         invokeApi: mocks.invokeApi,
         getAppConfig: mocks.getAppConfig,
         setBaseDcId: mocks.setBaseDcId,
-        setUser: mocks.setUser
+        setUser: mocks.setUser,
+        allowKeyExchange: vi.fn()
       },
       appStateManager: {pushToState: mocks.pushToState},
       timeManager: {getServerTimeOffset: mocks.getServerTimeOffset},
@@ -268,6 +270,15 @@ vi.mock('@/pages/authFlow.module.scss', () => ({
   }
 }));
 vi.mock('@/pages/bootstrapIm', () => ({bootstrapIm: mocks.bootstrapIm}));
+// the real card, whose chunk a test can hold back
+vi.mock('@/pages/cards/PrivatePasswordCard', async(importOriginal) => {
+  const {default: Card} = await importOriginal<typeof import('@/pages/cards/PrivatePasswordCard')>();
+  const {createComponent, lazy} = await import('solid-js');
+  return {
+    default: (props: any) => createComponent(mocks.passwordCardLoads ?
+      lazy(() => mocks.passwordCardLoads.then(() => ({default: Card}))) : Card, props)
+  };
+});
 vi.mock('@/pages/cards/SignInCard', () => ({
   default: () => <div data-card="official-signIn"/>
 }));
@@ -322,6 +333,7 @@ describe('AuthCardsHost target-specific routing', () => {
 
   beforeEach(() => {
     mocks.privateTarget = false;
+    mocks.passwordCardLoads = undefined;
     mocks.renderRealQrCard = false;
     mocks.currentAccount = 1;
     mocks.reload.mockClear();
@@ -459,6 +471,32 @@ describe('AuthCardsHost target-specific routing', () => {
     expect(logs).not.toContain(rawPasswordError.message);
   });
 
+  it('keeps the sent name locked on the outgoing card while the password card loads', async() => {
+    const loading = deferred<void>();
+    mocks.passwordCardLoads = loading.promise;
+    mocks.invokeApi
+    .mockResolvedValueOnce(SENT_CODE)
+    .mockRejectedValueOnce({type: 'SESSION_PASSWORD_NEEDED'});
+    await mount(true, {name: 'signIn'});
+    await waitForUsername();
+
+    const username = document.querySelector('input[aria-label="Username"]') as HTMLInputElement;
+    username.value = USERNAME;
+    username.dispatchEvent(new Event('input', {bubbles: true}));
+    Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Next')!.click();
+    await vi.waitFor(() => expect(mocks.navigateCard).toHaveBeenCalledWith({name: 'password'}));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(username.isConnected).toBe(true);
+    expect(document.body.textContent).toContain('Please wait…');
+    expect(username.value).toBe(USERNAME);
+    expect(username.readOnly).toBe(true);
+
+    loading.resolve();
+    await waitForSelector('input[aria-label="LoginPassword"]');
+    expect(username.isConnected).toBe(false);
+  });
+
   it('keeps pending username work from changing the host after navigating away', async() => {
     let resolveSendCode!: (value: typeof SENT_CODE) => void;
     mocks.invokeApi.mockReturnValueOnce(new Promise((resolve) => {
@@ -583,6 +621,58 @@ describe('AuthCardsHost target-specific routing', () => {
       dispose = undefined;
       vi.doUnmock('@/pages/cards/PrivateSignInCard');
       mocks.privateCardImportError = undefined;
+      vi.resetModules();
+    }
+  });
+
+  it('tells a waiting startup card that the sign-in card did not load', async() => {
+    vi.doMock('@/pages/cards/PrivateSignInCard', async() => { throw new Error('chunk'); });
+    vi.resetModules();
+    mocks.privateTarget = true;
+    const failed = vi.fn();
+    window.addEventListener('teagram-auth-card-failed', failed);
+    consoleSpies.push(vi.spyOn(console, 'error').mockImplementation(() => {}));
+
+    try {
+      const authFlow = await import('@/pages/authFlow');
+      authFlow.navigateAuth({name: 'signIn'});
+      // @ts-expect-error Vite query IDs keep the failing lazy import isolated from other target tests
+      const {default: Host} = await import('@/pages/AuthCardsHost?private-card-import-told');
+      dispose = render(() => <Host back={async() => {}}/>, document.body);
+
+      await vi.waitFor(() => expect(failed).toHaveBeenCalled());
+    } finally {
+      window.removeEventListener('teagram-auth-card-failed', failed);
+      dispose?.();
+      dispose = undefined;
+      vi.doUnmock('@/pages/cards/PrivateSignInCard');
+      vi.resetModules();
+    }
+  });
+
+  it('leaves its reload button to a startup card that says so itself', async() => {
+    vi.doMock('@/pages/cards/PrivateSignInCard', async() => { throw new Error('chunk'); });
+    vi.resetModules();
+    mocks.privateTarget = true;
+    const claim = vi.fn((event: Event) => event.preventDefault());
+    window.addEventListener('teagram-auth-card-failed', claim);
+    consoleSpies.push(vi.spyOn(console, 'error').mockImplementation(() => {}));
+
+    try {
+      const authFlow = await import('@/pages/authFlow');
+      authFlow.navigateAuth({name: 'signIn'});
+      // @ts-expect-error Vite query IDs keep the failing lazy import isolated from other target tests
+      const {default: Host} = await import('@/pages/AuthCardsHost?private-card-import-claimed');
+      dispose = render(() => <Host back={async() => {}}/>, document.body);
+
+      await vi.waitFor(() => expect(claim).toHaveBeenCalled());
+      expect(document.body.textContent).not.toContain('Reload Page');
+      expect(document.body.textContent).not.toContain('BotWebViewReloadPage');
+    } finally {
+      window.removeEventListener('teagram-auth-card-failed', claim);
+      dispose?.();
+      dispose = undefined;
+      vi.doUnmock('@/pages/cards/PrivateSignInCard');
       vi.resetModules();
     }
   });

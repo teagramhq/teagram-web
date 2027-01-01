@@ -1,5 +1,5 @@
-import {afterEach, describe, expect, it} from 'vitest';
-import {scopeServerDatabaseName, scopeServerStorageKey} from '@config/serverContext';
+import {afterEach, describe, expect, it, vi} from 'vitest';
+import {isServiceWorkerForServer, scopeServerDatabaseName, scopeServerStorageKey} from '@config/serverContext';
 import {IDB} from '@lib/files/idb';
 
 const runtime = globalThis as any;
@@ -45,5 +45,16 @@ describe('server storage namespaces', () => {
     await IDB.closeDatabasesForServer('default');
 
     expect(closedDatabases.sort()).toEqual([...defaultDatabases].sort());
+  });
+});
+
+describe('the server a service worker is for', () => {
+  it('logs a worker address that cannot be read and does not match it', () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    expect(isServiceWorkerForServer({scriptURL: ''} as ServiceWorker, 'default')).toBe(false);
+    expect(log).toHaveBeenCalledWith('Could not read the service worker address', expect.any(TypeError));
+
+    log.mockRestore();
   });
 });

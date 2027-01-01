@@ -1,5 +1,5 @@
 import type {RichMessageInputController, RichMessageInputOptions} from '@components/richMessageInput';
-import type {RichMediaUploadServices} from '@components/richMessageInput/media';
+import type {ChatServices} from '@components/chat/richMessageComposer';
 import createAiEditorContext from '@components/chat/inputState/createAiEditorContext';
 import type {MyDocument} from '@appManagers/appDocsManager';
 import getDocumentInput from '@appManagers/utils/docs/getDocumentInput';
@@ -46,7 +46,7 @@ import SendMenu from '@components/chat/sendContextMenu';
 import rootScope from '@lib/rootScope';
 import showPinMessagePopup from '@components/popups/unpinMessage';
 import tsNow from '@helpers/tsNow';
-import mediaSizes from '@helpers/mediaSizes';
+import mediaSizes, {ScreenSize} from '@helpers/mediaSizes';
 import appNavigationController, {NavigationItem} from '@components/appNavigationController';
 import {IS_MOBILE, IS_MOBILE_SAFARI} from '@environment/userAgent';
 import I18n, {FormatterArguments, i18n, join, LangPackKey} from '@lib/langPack';
@@ -143,7 +143,6 @@ import {FontFull} from '@config/font';
 import {ChatType} from './chatType';
 import deferredPromise, {CancellablePromise} from '@helpers/cancellablePromise';
 import idleController from '@helpers/idleController';
-import getFileMimeType from '@helpers/files/getFileMimeType';
 import Icon from '@components/icon';
 import {setBadgeCount} from '@helpers/setBadgeContent';
 import createBadge from '@helpers/createBadge';
@@ -192,7 +191,6 @@ import {getAttachRichMediaTarget} from '@components/chat/inputEditor/mediaPaste'
 import type {RichMediaItemInsertAction} from '@components/chat/inputEditor/mediaPaste';
 import {canShowAttachMenuAction} from '@components/chat/inputEditor/attachMenuPolicy';
 import type {RichMessageAttachMenuAction} from '@components/chat/inputEditor/attachMenuPolicy';
-import {getRichMessageMediaRequiredRight} from '@helpers/files/richMessageMediaInsertPolicy';
 import {SupportedMediaType} from '@components/popups/createPoll/storeContext';
 import {runWithHotReloadGuard} from '@lib/solidjs/runWithHotReloadGuard';
 import isEphemeralMessage from '@appManagers/utils/messages/isEphemeralMessage';
@@ -292,50 +290,42 @@ function isFieldOfChat({chat, messageInput}: {chat: ChatInput['chat'], messageIn
     chat.monoforumThreadId === monoforumThreadId && messageInput.isConnected;
 }
 
+/**
+ * What an attach menu check that failed answers. A flow the tab has left still stops the menu, as
+ * `verifyMenuItem` has it.
+ */
+function answerFailedCheck(what: string, answer: boolean) {
+  return (error: unknown) => {
+    if((error as ApiError)?.type === 'MIDDLEWARE') throw error;
+    console.error('Failed to read ' + what, error);
+    return answer;
+  };
+}
+
 export default class ChatInput {
   private richMessageInput: RichMessageInputController;
   private richMessageInputLoad: Promise<void>;
+  /**
+   * @internal — the composer's editor services read it too. Cleaned by each attach menu choice and on
+   * leaving the chat: what waits for the editor then does nothing.
+   */
+  public readonly attachChoice = getMiddleware();
   private inputField: InputFieldAnimated;
   public get messageInputField() {return this.richMessageInput?.field || this.inputField;}
   private get messageInputEditor() {return this.richMessageInput?.editor;}
   private get messageInputExpanded() {return this.richMessageInput?.expanded;}
+  private get hasExpandedEditor() {return this.className === 'chat-input-main' && !this.chat.isPreview;}
 
   public getAiEditorContext() {return createAiEditorContext(this);}
 
-  private captureMessageInputContext() {
+  /** `followsValue`: whether the field's content being replaced makes it another one. */
+  private captureMessageInputContext(followsValue = true) {
     const {peerId, threadId} = this.chat;
     const editMsgId = this.editMsgId;
     const inputGeneration = this.inputValueGeneration;
     const middleware = this.getMiddleware();
     return () => middleware() && this.chat.peerId === peerId && this.chat.threadId === threadId &&
-      this.editMsgId === editMsgId && this.inputValueGeneration === inputGeneration;
-  }
-
-  private createMediaServices(): RichMediaUploadServices {
-    return {
-      capture: () => {
-        const peerId = this.chat.peerId;
-        const isCurrent = this.captureMessageInputContext();
-        return {
-          isCurrent,
-          authorize: async(files, asFile) => {
-            const rights = [...new Set(files.map(file => getRichMessageMediaRequiredRight(getFileMimeType(file), file.name, asFile)))];
-            const allowed = await Promise.all(rights.map(right => this.chat.canSend(right)));
-            if(!isCurrent()) return false;
-            const denied = rights.find((_right, index) => !allowed[index]);
-            if(denied) toastNew({langPackKey: POSTING_NOT_ALLOWED_MAP[denied]});
-            return !denied;
-          },
-          prepare: (sendFileDetails, uploadingFileName, asFile) => this.managers.appMessagesManager.prepareRichMessageMedia({sendFileDetails, uploadingFileName, asFile}),
-          upload: (sendFileDetails, uploadingFileName, asFile) => this.managers.appMessagesManager.uploadRichMessageMedia({peerId, sendFileDetails, uploadingFileName, asFile}),
-          cancel: (fileName) => {void this.managers.appMessagesManager.cancelRichMessageMedia(fileName);}
-        };
-      },
-      subscribeProgress: (listener) => {
-        rootScope.addEventListener('download_progress', listener);
-        return () => rootScope.removeEventListener('download_progress', listener);
-      }
-    };
+      this.editMsgId === editMsgId && (!followsValue || this.inputValueGeneration === inputGeneration);
   }
 
   private mountMessageInput() {
@@ -374,47 +364,16 @@ export default class ChatInput {
     this.listenerSetter.add(this.messageInput)('paste', () => {void this.ensureRichMessageInput();});
   }
 
-  private createRichMessageInputOptions(): RichMessageInputOptions {
+  private createRichMessageInputOptions(chatServices: ChatServices): RichMessageInputOptions {
     return {
       layoutElement: this.chatInput,
-      expandable: this.className === 'chat-input-main' && !this.chat.isPreview,
+      expandable: this.hasExpandedEditor,
       fieldInstance: this.inputField,
       row: this.newMessageWrapper,
       content: this.inputMessageContainer,
-      captureContext: () => this.captureMessageInputContext(),
-      media: this.createMediaServices(),
-      ai: this.getAiEditorContext(),
-      isAiHidden: () => this.inputState.store.messageCount !== 1,
-      canInsertMap: async() => {
-        if(!await this.managers.appMessagesManager.isRichMessageMapAvailable()) return false;
-        if(rootScope.premium) return true;
-        hotReloadGuard.showPremiumPopup();
-        return false;
-      },
-      getPremiumRequired: async() => {
-        const state = await this.managers.appMessagesManager.getRichMessagePostingState();
-        return state.mode === 'premium' && !state.allowed;
-      },
-      // as Android has it: where the server turned rich messages off, the field is a plain one
-      canWriteRich: async() => (await this.managers.appMessagesManager.getRichMessagePostingState()).available,
-      // without Premium the folded field is a plain one: no lists from `1. `, no Premium formatting
-      canSendRich: async() => (await this.managers.appMessagesManager.getRichMessagePostingState()).allowed,
-      subscribeCapabilities: (update) => {
-        rootScope.addEventListener('premium_toggle', update);
-        rootScope.addEventListener('app_config', update);
-        return () => {
-          rootScope.removeEventListener('premium_toggle', update);
-          rootScope.removeEventListener('app_config', update);
-        };
-      },
+      ...chatServices,
       onSubmit: () => {void this.sendMessage();},
       onHeightChange: (height) => {this.messageInputNaturalHeight = height; this.notifyChatInputHeight();},
-      onExpandedChange: (expanded) => {
-        if(!expanded) return;
-        this.emoticonsDropdown?.toggle(false);
-        this.autocompleteHelperController?.hideOtherHelpers();
-      },
-      onReadOnlyClick: () => toastNew({langPackKey: this.chat.isTemporaryThread ? 'WaitForTopicCreation' : POSTING_NOT_ALLOWED_MAP.send_plain}),
       onChooseMedia: (selection, action) => {void this.onAttachClick(false, true, true, selection, false, action);},
       ref: (field) => {this.richMessageInput = field;}
     };
@@ -441,14 +400,18 @@ export default class ChatInput {
     if(this.richMessageInput) return Promise.resolve();
     if(this.richMessageInputLoad) return this.richMessageInputLoad;
 
-    this.richMessageInputLoad = import('@components/richMessageInput').then(({default: RichMessageInput}) => {
-      if(!this.middlewareHelper.get()()) return;
+    // taken now: a destroyed helper hands out a live guard again
+    const middleware = this.middlewareHelper.get();
+    this.richMessageInputLoad = import('@components/chat/richMessageComposer').then(({default: RichMessageInput, createChatServices}) => {
+      if(!middleware()) return;
       const {value, entities, caretPos} = getRichValueWithCaret(this.inputField.input, true, true);
       const hadFocus = this.messageInput.ownerDocument.activeElement === this.messageInput;
       runWithHotReloadGuard(() => wrapSolidComponent(() => createComponent(
         RichMessageInput,
-        this.createRichMessageInputOptions()
-      ), this.middlewareHelper.get()));
+        this.createRichMessageInputOptions(createChatServices(
+          this, () => this.captureMessageInputContext(), POSTING_NOT_ALLOWED_MAP
+        ))
+      ), middleware));
       if(value || entities?.length) this.messageInputField.setValueSilently({text: value, entities});
       if(hadFocus) {
         if(caretPos >= 0) this.messageInputEditor?.replaceTextRange(caretPos, caretPos, '');
@@ -461,6 +424,35 @@ export default class ChatInput {
       console.error('Failed to load the rich message composer', error);
     });
     return this.richMessageInputLoad;
+  }
+
+  /** The editor's word on rich text, and before it has loaded the one it is going to start from. */
+  private canWriteRichMessage(): MaybePromise<boolean> {
+    if(this.richMessageInput) return this.richMessageInput.canWriteRich;
+    // no answer counts as yes, as it does for the editor
+    return this.managers.appMessagesManager.getRichMessagePostingState().then(
+      ({available}) => available,
+      answerFailedCheck('the rich message posting state', true)
+    );
+  }
+
+  /**
+   * Loads the editor for an attach menu entry of its own. False where it did not load or does not offer
+   * the entry after all, or where the field or the choice has moved on meanwhile.
+   */
+  private async loadMessageInputForAttach(isOffered: (input: RichMessageInputController) => boolean) {
+    // a draft applied or a send clearing the field meanwhile leaves the choice standing
+    const isCurrent = this.captureMessageInputContext(false);
+    const isLatest = this.attachChoice.get();
+    await this.ensureRichMessageInput();
+    await this.richMessageInput?.richReady;
+    if(!isCurrent() || !isLatest()) return false;
+    if(!this.messageInputEditor || !isOffered(this.richMessageInput)) {
+      toastNew({langPackKey: 'Error.AnError'});
+      return false;
+    }
+
+    return true;
   }
 
   private messageInputAccessoriesBefore: Node[] = [];
@@ -1508,29 +1500,50 @@ export default class ChatInput {
       icon: 'location',
       richMessageAction: 'location',
       textElement: createAttachPremiumLabel('AttachLocation'),
-      onClick: () => void this.richMessageInput?.showMap(attachMenuEditorSelection),
+      onClick: async() => {
+        // a menu already open when the edit started still lists this
+        if(this.editMsgId) return;
+        const wasMounted = !!this.richMessageInput;
+        if(!await this.loadMessageInputForAttach((input) => input.canWriteRich)) return;
+        // the place goes after what the field holds
+        if(!wasMounted) this.messageInputEditor.focusAtEnd(false);
+        void this.richMessageInput.showMap(attachMenuEditorSelection);
+      },
       // a map is a rich message's block: none in a plain field
-      verify: () => (
-        !this.editMsgId &&
-        !!this.messageInputEditor &&
-        !!this.richMessageInput?.canWriteRich &&
-        this.managers.appMessagesManager.isRichMessageMapAvailable()
-      )
+      verify: async() => {
+        if(this.editMsgId || this.chat.isPreview) return false;
+        const {appMessagesManager} = this.managers;
+        return await this.canWriteRichMessage() &&
+          appMessagesManager.isRichMessageMapAvailable().catch(answerFailedCheck('the map availability', false));
+      }
     }, {
       // opens the expanded editor even when it is empty, where the expand button is not shown yet
       icon: 'text_add',
       richMessageAction: 'article',
       textElement: createAttachPremiumLabel('Chat.Input.Attach.Article', true),
-      onClick: () => {
-        this.setMessageInputExpanded(true, true);
+      onClick: async() => {
+        const wasMounted = !!this.richMessageInput;
+        if(wasMounted) this.setMessageInputExpanded(true, true);
         // the menu's focus trap would pull the caret back and then hand it to the attach button
         contextMenuController.close();
-        runAttachEditorCommand((editor) => {
-          editor.focus();
-          return true;
-        });
+        if(wasMounted) {
+          runAttachEditorCommand((editor) => {
+            editor.focus();
+            return true;
+          });
+        } else {
+          // focused while the click lasts: a phone raises no keyboard for a later focus
+          this.messageInput.focus();
+        }
+
+        // an editor still starting may yet find no rich text to be written, and fold back
+        if(!await this.loadMessageInputForAttach((input) => input.expandable) || wasMounted) return;
+        this.setMessageInputExpanded(true, true);
+        this.messageInputEditor.focusAtEnd();
       },
-      verify: () => !!this.richMessageInput?.expandable
+      verify: () => this.richMessageInput ?
+        this.richMessageInput.expandable :
+        this.hasExpandedEditor && this.canWriteRichMessage()
     }, {
       icon: 'group',
       richMessageAction: 'groupCollage',
@@ -1562,18 +1575,6 @@ export default class ChatInput {
       onClick: () => this.editMediaWithEditor(),
       verify: () => canEditMessageMediaWithEditor(this.editMessage)
     }, {
-      icon: 'gift',
-      richMessageAction: 'giftPremium',
-      text: 'GiftPremium',
-      onClick: () => this.chat.appImManager.giftPremium(this.chat.peerId),
-      verify: () => {
-        if(this.editMsgId || this.isWelcomeComposer) return;
-        return this.chat && Promise.all([
-          this.chat.canGiftPremium(),
-          this.managers.apiManager.getAppConfig()
-        ]).then(([canGift, {premium_gift_attach_menu_icon}]) => canGift && premium_gift_attach_menu_icon);
-      }
-    }, {
       icon: 'poll',
       richMessageAction: 'poll',
       text: 'Poll',
@@ -1584,8 +1585,18 @@ export default class ChatInput {
       }
     }];
 
+    this.attachMenuButtons.forEach((button) => {
+      const {onClick} = button;
+      button.onClick = (e) => {
+        this.attachChoice.clean();
+        return onClick(e);
+      };
+    });
+
     const attachMenuButtons = this.attachMenuButtons.slice();
     this.attachMenu = new AttachMenuButton;
+    let isAttachMenuWanted: () => boolean;
+    let attachMenuEditMsgId: number;
 
     ButtonMenuToggle({
       container: this.attachMenu,
@@ -1594,6 +1605,8 @@ export default class ChatInput {
       direction: 'top-right',
       buttons: this.attachMenuButtons,
       onOpenBefore: this.excludeParts.attachMenu ? undefined : async() => {
+        // leaving the chat while the menu is still being checked drops it, like a choice from it
+        isAttachMenuWanted = this.attachChoice.get();
         attachMenuEditorSelection = this.messageInputEditor?.captureSelection();
         const richMessageEditorExpanded = this.messageInputExpanded;
         const attachMenuBots = (
@@ -1616,6 +1629,7 @@ export default class ChatInput {
             richMessageAction: 'attachBot',
             regularText: wrapEmojiText(attachMenuBot.short_name),
             onClick: () => {
+              this.attachChoice.clean();
               this.chat.openWebApp({attachMenuBot, fromAttachMenu: true});
             },
             iconDoc: icon?.icon as MyDocument,
@@ -1651,12 +1665,16 @@ export default class ChatInput {
         this.attachMenuButtons.splice(0, this.attachMenuButtons.length, ...buttons);
       },
       onOpen: () => {
+        attachMenuEditMsgId = this.editMsgId;
         this.emoticonsDropdown?.toggle(false);
         this.onMenuToggle?.(true);
       },
       onClose: () => {
         this.onMenuToggle?.(false);
-      }
+      },
+      canOpen: () => isAttachMenuWanted?.() ?? true,
+      // the entries differ between messages being edited, and between editing and not
+      canReuse: () => attachMenuEditMsgId === this.editMsgId
     });
     this.attachMenu.classList.add('attach-file');
 
@@ -2004,17 +2022,27 @@ export default class ChatInput {
     });
 
     this.listenerSetter.add(this.appImManager)('peer_changing', (chat) => {
-      if(this.chat === chat && (this.chat.type === ChatType.Chat || this.chat.type === ChatType.Discussion)) {
+      if(this.chat !== chat) return;
+      // another direct messages thread of the channel keeps the peer and thread the field's context knows
+      this.attachChoice.clean();
+      if(this.chat.type === ChatType.Chat || this.chat.type === ChatType.Discussion) {
         this.saveDraft();
       }
     });
 
     this.listenerSetter.add(this.appImManager)('chat_changing', ({from, to}) => {
       if(this.chat === from) {
+        // this chat stays mounted under the next one, so its own context does not move on
+        if(from !== to) this.attachChoice.clean();
         this.autocompleteHelperController.toggleListNavigation(false);
       } else if(this.chat === to) {
         this.autocompleteHelperController.toggleListNavigation(true);
       }
+    });
+
+    this.listenerSetter.add(this.appImManager)('tab_changing', (tabId) => {
+      // a phone shows one column: the chat is off screen there, and stays mounted
+      if(tabId !== APP_TABS.CHAT && mediaSizes.activeScreen === ScreenSize.mobile) this.attachChoice.clean();
     });
 
     this.listenerSetter.add(rootScope)('scheduled_delete', ({peerId, mids}) => {
@@ -4493,6 +4521,8 @@ export default class ChatInput {
       // Empty input + not recording: LMB starts recording in the active media
       // type. Switching voice ↔ video is done via the button's context menu
       // (right-click / long-press), not by clicking.
+      // what waits for the editor would cover the recording's controls
+      this.attachChoice.clean();
       this.recordingController.startActive();
     }
   };
@@ -5659,9 +5689,7 @@ export default class ChatInput {
     });
     this.onMessageSent(clearDraft, true, isEphemeral);
 
-    if(document.type === 'sticker') {
-      this.managers.appStickersManager.saveRecentSticker(document.id);
-    } else if(document.type === 'gif') {
+    if(document.type === 'gif') {
       // every official client moves a gif that was just sent to the front of the saved ones
       this.managers.appGifsManager.addRecentGif(document.id);
     }
@@ -5739,6 +5767,10 @@ export default class ChatInput {
         // Prepare all asynchronous data before unlocking or replacing the input.
         // A newer edit, cancellation, chat change or teardown invalidates this run.
         if(richMessage) message.rich_message = richMessage;
+        // a menu or a choice from before the edit would now write into it. Closed before the field
+        // takes the caret, which the menu's focus trap would pull back
+        this.attachChoice.clean();
+        if(this.attachMenu?.getAttribute('aria-expanded') === 'true') contextMenuController.close();
         this.setTopInfo({
           type: 'edit',
           callerFunc: f,

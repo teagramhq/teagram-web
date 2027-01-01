@@ -140,7 +140,7 @@ export default function AuthCardsHost(props: AuthFlowOptions & {ref?: (host: Aut
     themeController.switchTheme(undefined, {
       x: rect.left + rect.width / 2,
       y: rect.top + rect.height / 2
-    }, props.persistTheme).catch((error) => {
+    }).catch((error) => {
       console.error('Could not save authentication theme', error);
     });
   }
@@ -217,7 +217,9 @@ export default function AuthCardsHost(props: AuthFlowOptions & {ref?: (host: Aut
             <ErrorBoundary fallback={(error) => {
               console.error('auth card failed to load', error);
               props.onCardLoadError?.(error);
-              return props.onCardLoadError ? <></> : (
+              // a card drawn before the app, which waits to hand over to one of these, says so in its place
+              const unclaimed = window.dispatchEvent(new Event('teagram-auth-card-failed', {cancelable: true}));
+              return props.onCardLoadError || !unclaimed ? <></> : (
                 <Button primary text="BotWebViewReloadPage" onClick={() => appNavigationController.reload()} />
               );
             }}>

@@ -6,6 +6,8 @@ import type {Middleware} from '@helpers/middleware';
 import type {ConnectedBot} from '@layer';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
+import {withLanguageScreen} from '@lib/languageScreen';
+import showFeatureUnavailableToast from '@components/featureUnavailableToast';
 
 /**
  * Sections the search cannot open on its own: wizard steps and detail views that
@@ -36,9 +38,6 @@ export const NON_NAVIGABLE_SECTIONS = new Set([
   'AppSharedFolderTab',
   'AppAddMembersTab',
   'AppChangeLoginEmailTab',
-  // one weekday of the business-hours schedule, and the zone picker it hands its choice back to
-  'AppBusinessHoursDayTab',
-  'AppTimezoneTab',
   // the debugging tools under the version line, kept out of the way like every client's debug menu
   'AppExperimentalTab'
 ]);
@@ -49,6 +48,14 @@ export const NON_NAVIGABLE_SECTIONS = new Set([
  */
 export const A11Y_ONLY_ENTRIES = new Set([
   'AppGeneralSettingsTab:GeneralSettings.IncreaseContrast'
+]);
+
+/**
+ * Rows a tab renders only for what this server never sends, such as a connected bot. Their results
+ * would open a screen that does not have them.
+ */
+export const UNSERVED_ENTRIES = new Set([
+  'AppActiveSessionsTab:ChatAutomation.Session'
 ]);
 
 type SectionOpener = (slider: SidebarSlider, middleware?: Middleware) => Promise<SliderSuperTab> | SliderSuperTab;
@@ -82,14 +89,15 @@ const openTab = async(
  * it declares one and nothing otherwise.
  */
 const SECTION_OPENERS: {[sectionId: string]: SectionOpener} = {
-  AppPrivacyLastSeenTab: async(slider, middleware) => {
-    const settings = await rootScope.managers.appPrivacyManager.getGlobalPrivacySettings();
-    return openTab(slider, hotReloadGuard.tabs.AppPrivacyLastSeenTab, middleware, settings);
-  },
-  AppPrivacyGiftsTab: async(slider, middleware) => {
-    const settings = await rootScope.managers.appPrivacyManager.getGlobalPrivacySettings();
-    return openTab(slider, hotReloadGuard.tabs.AppPrivacyGiftsTab, middleware, settings);
-  },
+  // a search result found before the server's answer: it says so instead of opening an empty screen
+  AppLanguageTab: (slider, middleware) => withLanguageScreen(undefined, (offered) => {
+    if(!offered) {
+      showFeatureUnavailableToast();
+      return;
+    }
+
+    return openTab(slider, hotReloadGuard.tabs.AppLanguageTab, middleware);
+  }) as Promise<SliderSuperTab>,
   AppActiveSessionsTab: async(slider, middleware) => {
     const managers = bindManagersToSession(rootScope.managers);
     const authorizations = await managers.appAccountManager.getAuthorizations();
@@ -110,22 +118,6 @@ const SECTION_OPENERS: {[sectionId: string]: SectionOpener} = {
     const {peerIds} = await rootScope.managers.appUsersManager.getBlocked();
     return openTab(slider, hotReloadGuard.tabs.AppBlockedUsersTab, middleware, {peerIds});
   },
-  AppChatAutomationTab: async(slider, middleware) => {
-    // the bot is optional here too — the tab opens with an empty row without it
-    let connectedBot: ConnectedBot.connectedBot;
-    try {
-      connectedBot = await rootScope.managers.appBusinessManager.getConnectedBot();
-    } catch{}
-
-    return openTab(slider, hotReloadGuard.tabs.AppChatAutomationTab, middleware, {connectedBot});
-  },
-  AppPrivacyMessagesTab: (slider, middleware) => {
-    // opened on its own, so there is no privacy row waiting for the new value
-    return openTab(slider, hotReloadGuard.tabs.AppPrivacyMessagesTab, middleware, {onSaved: () => {}});
-  },
-  // a free account gets the Business promo instead, as it does from Edit Profile
-  AppBusinessHoursTab: (slider) => hotReloadGuard.tabs.openBusinessEditorTab(slider, hotReloadGuard.tabs.AppBusinessHoursTab),
-  AppBusinessLocationTab: (slider) => hotReloadGuard.tabs.openBusinessEditorTab(slider, hotReloadGuard.tabs.AppBusinessLocationTab),
   // the current passcode is asked for first, as it is from Privacy and Security
   AppPasscodeLockTab: (slider) => hotReloadGuard.tabs.AppPasscodeLockTab.openChecked(slider),
   // and so is the cloud password while one is set

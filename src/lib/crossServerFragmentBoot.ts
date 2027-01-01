@@ -2,6 +2,7 @@ import {createCrossServerFragmentRouter} from '@lib/crossServerFragmentRouter';
 import {CROSS_SERVER_PROFILE_QUERY_PARAM, makeServerLocalFragment, readCrossServerProfileContext, writeCrossServerProfileContext} from '@lib/crossServerFragment';
 import type {CrossServerProfileContext} from '@lib/crossServerFragment';
 import {decodeFragmentLink, FragmentLinkError, toHex, type FragmentLink, type InviteSecret} from '@lib/fragmentLink';
+import {markPrivateUsernameInviteForElsewhere, RETRYABLE_INVITE_HANDOFF_TIMEOUT_MS} from '@helpers/capturePrivateUsernameInvite';
 import {isPrivateUsernameInviteAccountHandoffPending, preparePrivateUsernameInviteAccountHandoff, rejectPrivateUsernameInviteAccountHandoff} from '@helpers/privateUsernameInviteHandoff';
 
 export type CrossServerBootPanel = {
@@ -21,7 +22,12 @@ export function createPendingTransferFailure(fragment: string, host: string, rea
 }
 
 // The panel code stays in bootstrap and is passed in, so this module loads only when a hosted link arrives.
-export function createBootCrossServerRouter(defaultHost: string, ui: CrossServerBootPanel) {
+export function createBootCrossServerRouter(
+  defaultHost: string,
+  ui: CrossServerBootPanel,
+  // resolves once whoever else reads an opened link has read it
+  linksRead?: () => Promise<unknown>
+) {
   const {showPanel, createButton, addError} = ui;
 
   function clearSourceHash(fragment: string) {
@@ -36,6 +42,12 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
     }
   }
 
+  // the invites on their way from this page to their new tabs
+  const handovers = new Set<Promise<boolean>>();
+  // the panel that says why an invite did not arrive, until another one takes its place
+  let failureShell: HTMLElement | undefined;
+  // the presses of "Try again" not yet answered, whose question stands where that panel was
+  let retrying = 0;
   let activeConfirmationShell: HTMLElement | undefined;
   let retryRoute: (fragment: string) => void = () => {};
   const pendingTransferFailures: PendingTransferFailure[] = [];
@@ -43,7 +55,8 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
   function showPendingTransferFailures() {
     if(activeConfirmationShell?.isConnected || !pendingTransferFailures.length) return;
     const failures = pendingTransferFailures.splice(0);
-    const {card} = showPanel('Could not open this server');
+    const {shell, card} = showPanel('Could not open this server');
+    failureShell = shell;
     failures.forEach((failure) => {
       addError(card, failure.reason === 'server-identity-mismatch' ?
         'The server identity changed. The invite was discarded for your safety.' : failure.reason === 'server-identity-unavailable' ?
@@ -121,10 +134,11 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
     let inviteForOtherServer = false;
     let targetUnavailable = false;
     if(link.type === 5) {
+      markPrivateUsernameInviteForElsewhere(fragment);
       inviteHandoff = preparePrivateUsernameInviteAccountHandoff(toHex(link.secret) as InviteSecret, window, {
         targetWindow: context.targetWindow,
         targetHost: link.host,
-        timeoutMs: 300_000,
+        timeoutMs: RETRYABLE_INVITE_HANDOFF_TIMEOUT_MS,
         onIdentityMismatch: () => { identityRejected = true; },
         onInviteForOtherServer: () => { inviteForOtherServer = true; },
         onTargetUnavailable: () => { targetUnavailable = true; }
@@ -152,11 +166,13 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
         const finishTransfer = (transferred: boolean) => {
           if(transferred) clearSourceHash(fragment);
           else reportTransferFailure();
+          return transferred;
         };
-        void inviteHandoff.transferTo(targetUrl).then(finishTransfer, (error) => {
+        const handover: Promise<boolean> = inviteHandoff.transferTo(targetUrl).then(finishTransfer, (error) => {
           console.error('invite account handoff failed', error);
-          finishTransfer(false);
-        });
+          return finishTransfer(false);
+        }).finally(() => handovers.delete(handover));
+        handovers.add(handover);
         return;
       } else {
         context.targetWindow.location.replace(targetUrl.href);
@@ -181,7 +197,12 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
       }
     },
     getHash: () => location.hash,
-    confirm,
+    // either answer takes the link out of the address, also from under a reader that is still on it
+    confirm: async(...args) => {
+      const confirmation = await confirm(...args);
+      await linksRead?.();
+      return confirmation;
+    },
     resolveServer: async(host) => host,
     open: async(link, host, context, signal, fragment) => {
       if(host !== link.host || !context) throw new Error('The confirmed host no longer matches this link');
@@ -193,9 +214,16 @@ export function createBootCrossServerRouter(defaultHost: string, ui: CrossServer
       addError(card, 'The separate server tab could not be opened. Check browser storage and pop-up settings.');
     }
   });
-  retryRoute = (fragment) => { void router.route(fragment, true); };
+  retryRoute = (fragment) => {
+    retrying++;
+    void router.route(fragment, true).finally(() => retrying--);
+  };
   router.listen(window);
-  return router;
+  // resolves to whether no invite still needs this page: none failed on the way, is being tried
+  // again, or has its failure still to be read
+  const handedOver = async() => (await Promise.all(Array.from(handovers))).every(Boolean) &&
+    !retrying && !pendingTransferFailures.length && !failureShell?.isConnected;
+  return Object.assign(router, {handedOver});
 }
 
 export async function routeHostedStartupFragment(
@@ -214,9 +242,12 @@ export async function routeHostedStartupFragment(
 export type CrossServerProfileBootDeps = CrossServerBootPanel & {
   setPolicy: () => void,
   restore: (host: string) => Promise<boolean>,
+  // a link was opened in this tab since it started
+  openedLink: () => boolean,
   startSelection: (
-    onSelected: (host: string, id: string, server: unknown, signal: AbortSignal) => Promise<void>
-  ) => Promise<(host: string, signal: AbortSignal) => Promise<unknown>>
+    // `false` when the server could not be switched to
+    onSelected: (host: string) => Promise<boolean | void>
+  ) => Promise<(givenUp: () => void) => Promise<unknown>>
 };
 
 // A tab opened for a linked server either restores that server's own profile or asks the user to confirm the server.
@@ -225,8 +256,7 @@ export async function bootCrossServerProfile(context: CrossServerProfileContext,
   deps.setPolicy();
   if(context.ready && await deps.restore(host)) return;
 
-  const select = await deps.startSelection(async(selectedHost, _id, _discovered, signal) => {
-    if(signal.aborted) return;
+  const select = await deps.startSelection(async(selectedHost) => {
     const savedContext = readCrossServerProfileContext();
     const pendingFragment = savedContext?.host === selectedHost && savedContext.pendingFragment === location.hash ?
       savedContext.pendingFragment : undefined;
@@ -237,9 +267,13 @@ export async function bootCrossServerProfile(context: CrossServerProfileContext,
       deps.addError(card, error instanceof Error ? error.message : 'Browser storage is unavailable.');
       return;
     }
+    // A reload would lose that link, an invite being held in memory only, and the next page would
+    // take the older invite a sender still holds. So the tab goes on in this document
+    if(deps.openedLink()) return deps.restore(selectedHost);
     location.reload();
   });
-  void select(host, new AbortController().signal).then(() => {
+  // the sender of an invite keeps it, and this tab, for as long as its server can be tried again
+  void select(() => {
     if(!readCrossServerProfileContext()?.ready && isPrivateUsernameInviteAccountHandoffPending()) {
       rejectPrivateUsernameInviteAccountHandoff();
     }

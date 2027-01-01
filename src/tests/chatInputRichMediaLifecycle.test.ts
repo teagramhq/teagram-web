@@ -3,7 +3,8 @@ import RichMediaUploads from '@components/richMessageInput/media';
 import editRichMediaItem from '@components/richMessageInput/editMedia';
 import {createImageSource} from '@components/chat/editMessageMedia';
 import type {ChatInputEditor} from '@components/chat/inputEditor/types';
-import ChatInput from '@components/chat/input';
+import ChatInput, {POSTING_NOT_ALLOWED_MAP} from '@components/chat/input';
+import {createChatServices} from '@components/chat/richMessageComposer';
 import deferredPromise from '@helpers/cancellablePromise';
 import {getMiddleware} from '@helpers/middleware';
 
@@ -57,7 +58,7 @@ function mountAudioInsert({canSend, prepareRichMessageMedia = async() => ({docum
   const uploads = new RichMediaUploads({
     getEditor: () => editor as unknown as ChatInputEditor,
     isExpanded: () => true,
-    services: host.createMediaServices()
+    services: createChatServices(host, () => host.captureMessageInputContext(), POSTING_NOT_ALLOWED_MAP).media
   });
   vi.spyOn(uploads as any, 'run').mockResolvedValue(undefined);
   host.richMessageInput.insertMedia = uploads.insert.bind(uploads);
