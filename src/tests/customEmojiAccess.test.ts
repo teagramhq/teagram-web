@@ -57,7 +57,6 @@ const mocks = vi.hoisted(() => {
     premiumShow: vi.fn(),
     PopupElementMock,
     openEmojiStatusPicker: vi.fn(),
-    emojiStatusPickerImportError: undefined as Error | undefined,
     wrapEmojiStatus: vi.fn(),
     dropdown: undefined as any,
     lazyLoadItems: [] as any[]
@@ -142,14 +141,17 @@ vi.mock('@components/emoticonsDropdown', () => {
 });
 vi.mock('@lib/solidjs/hotReloadGuardProvider', () => ({
   default: vi.fn(),
-  hotReloadGuard: {showPremiumPopup: mocks.premiumShow, showStarGiftInfoPopup: vi.fn()}
+  hotReloadGuard: {
+    showPremiumPopup: mocks.premiumShow,
+    showStarGiftInfoPopup: vi.fn(),
+    openEmojiStatusPicker: mocks.openEmojiStatusPicker
+  }
 }));
 vi.mock('@components/popups', () => ({default: mocks.PopupElementMock}));
 vi.mock('@components/popups/premium', () => ({default: mocks.premiumShow}));
 vi.mock('@components/popups/starGiftInfo', () => ({default: vi.fn()}));
 vi.mock('@components/popups/stickers', () => ({default: vi.fn()}));
 vi.mock('@components/sidebarLeft/emojiStatusPicker', () => {
-  if(mocks.emojiStatusPickerImportError) throw mocks.emojiStatusPickerImportError;
   return {openEmojiStatusPicker: mocks.openEmojiStatusPicker};
 });
 vi.mock('@components/wrappers/emojiStatus', () => ({
@@ -232,7 +234,6 @@ describe('custom emoji access without Premium', () => {
   afterEach(() => {
     rootScope.premium = previousPremium;
     rootScope.myId = previousMyId;
-    mocks.emojiStatusPickerImportError = undefined;
     mocks.dropdown = undefined;
     mocks.lazyLoadItems.length = 0;
     vi.clearAllMocks();
@@ -607,9 +608,8 @@ describe('custom emoji access without Premium', () => {
     expect(mocks.premiumShow).not.toHaveBeenCalled();
   });
 
-  it('reports a failed emoji status picker chunk from a clickable title status', async() => {
-    const error = new Error('emoji status picker chunk failed');
-    mocks.emojiStatusPickerImportError = error;
+  it('reports a picker that fails to open from a clickable title status', async() => {
+    mocks.openEmojiStatusPicker.mockImplementationOnce(() => { throw new Error('emoji status picker failed'); });
     const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
     const statusIcon = document.createElement('span');
     mocks.wrapEmojiStatus.mockResolvedValue(statusIcon);
@@ -632,10 +632,10 @@ describe('custom emoji access without Premium', () => {
       statusIcon.click();
       await new Promise((resolve) => setTimeout(resolve, 0));
 
+      expect(mocks.openEmojiStatusPicker).toHaveBeenCalledWith(expect.objectContaining({anchorElement: statusIcon}));
       expect(errorLog.mock.calls.flat().join(' ')).toContain('Failed to open emoji status picker');
     } finally {
       errorLog.mockRestore();
-      mocks.emojiStatusPickerImportError = undefined;
     }
   });
 });

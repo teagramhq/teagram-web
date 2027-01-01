@@ -1,6 +1,7 @@
 import type {EmojiStatus, User} from '@layer';
 import type {AccountEmojiStatuses} from '@layer';
 import {logger} from '@lib/logger';
+import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 
 const log = logger('SidebarEmojiStatus');
 
@@ -35,12 +36,11 @@ export async function updateSidebarEmojiStatus(
 }
 
 export async function openEmojiStatusPickerSafely(
-  options: Parameters<typeof import('@components/sidebarLeft/emojiStatusPicker').openEmojiStatusPicker>[0],
+  options: Parameters<typeof hotReloadGuard.openEmojiStatusPicker>[0],
   reportError: (error: unknown) => void
 ) {
   try {
-    const {openEmojiStatusPicker} = await import('@components/sidebarLeft/emojiStatusPicker');
-    openEmojiStatusPicker(options);
+    hotReloadGuard.openEmojiStatusPicker(options);
   } catch(error) {
     reportError(error);
   }

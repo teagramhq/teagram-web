@@ -1,7 +1,7 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-  loadFragmentLinks: vi.fn(),
+  loadFragmentLinkBuilders: vi.fn(),
   logError: vi.fn(),
   copyTextToClipboard: vi.fn(),
   toastNew: vi.fn(),
@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
   cancelEvent: vi.fn()
 }));
 
-vi.mock('@helpers/loadFragmentLinks', () => ({loadFragmentLinks: mocks.loadFragmentLinks}));
+vi.mock('@helpers/loadFragmentLinkBuilders', () => ({loadFragmentLinkBuilders: mocks.loadFragmentLinkBuilders}));
 vi.mock('@lib/logger', () => ({logger: () => ({error: mocks.logError})}));
 vi.mock('@helpers/clipboard', () => ({copyTextToClipboard: mocks.copyTextToClipboard}));
 vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
@@ -27,7 +27,7 @@ describe('anchor copy fragment URL failures', () => {
   it('leaves the anchor without a link, and no unhandled rejection, when the link chunk does not load', async() => {
     const failure = new Error('link chunk failed to load');
     const logError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    const load = mocks.loadFragmentLinks.mockRejectedValue(failure);
+    const load = mocks.loadFragmentLinkBuilders.mockRejectedValue(failure);
 
     const anchor = anchorCopy({username: 'alice'});
 
@@ -39,7 +39,7 @@ describe('anchor copy fragment URL failures', () => {
 
   it('logs a failed build through the link chunk helper', async() => {
     const failure = new Error('server host unavailable');
-    mocks.loadFragmentLinks.mockResolvedValue({
+    mocks.loadFragmentLinkBuilders.mockResolvedValue({
       buildFragmentLinkURLOrReport: async() => { mocks.logError('Could not build a link', failure); }
     });
 
