@@ -337,8 +337,7 @@ describe('a private post link still being read', () => {
       appMessagesIdsManager: {generateMessageId: async(id: number) => id},
       appMessagesManager: {
         getMessageByPeer: async(): Promise<void> => undefined,
-        requestHistory: () => read,
-        forgetPendingHistory: async(): Promise<void> => undefined
+        requestHistory: () => read
       }
     } as any;
   });

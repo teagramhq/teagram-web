@@ -357,6 +357,20 @@ test('reuses new-peer metadata and skips bot startup lookups for regular peers',
   expect(harness.passEntities).toEqual({messageEntityBotCommand: true});
 });
 
+// * such an opening must not wait on a read of an earlier try, which may be waiting out its retries
+test.each([true, undefined])('reads the history that opens a chat anew only when asked to (%s)', async(fresh) => {
+  const {harness, chat} = makeMountableSetPeerHarness();
+  const getHistory = vi.fn((_options: {overwrite?: boolean}) => new Promise<never>(() => {}));
+  delete harness.getHistory1;
+  harness.managers.acknowledged.appMessagesManager = {getHistory};
+  chat.requestHistoryOptionsPart = {peerId};
+
+  harness.setPeer({peerId, lastMsgId: 2, fresh, samePeer: false, sameSearch: false}).catch(() => {});
+  await vi.waitFor(() => expect(getHistory).toHaveBeenCalled());
+
+  expect(getHistory.mock.calls[0][0].overwrite).toBe(fresh);
+});
+
 test('prefetches read cursor and ephemeral history before the opening chat renders bubbles', async() => {
   const openingPeerId = (peerId as ChatId).toPeerId(true);
   const pendingHistory = new Promise<void>(() => {});

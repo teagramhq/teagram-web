@@ -232,6 +232,8 @@ export type ChatSetPeerOptions = {
   waitForRender?: boolean,
   /** the caller reports a failed opening itself, so the chat shows no toast of its own for it */
   quiet?: boolean,
+  /** the history that opens the chat is read anew, see `RequestHistoryOptions.overwrite` */
+  fresh?: boolean,
   /** whether the caller has given the opening up meanwhile: nothing opens then. Told where it would open */
   dropped?: (to: {peerId: PeerId, threadId?: number}) => boolean,
   messages?: MyMessage[]

@@ -1,7 +1,7 @@
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import type {Message, MessagesMessages} from '@layer';
 import '@helpers/peerIdPolyfill';
-import {AppMessagesManager, HistoryStorage} from '@appManagers/appMessagesManager';
+import {AppMessagesManager, HistoryStorage, HistoryType} from '@appManagers/appMessagesManager';
 import createHistoryStorage from '@appManagers/utils/messages/createHistoryStorage';
 import SlicedArray, {SliceEnd} from '@helpers/slicedArray';
 
@@ -28,9 +28,10 @@ function makeMessage(mid: number, groupedId?: string): Message.message {
  * bubbles ask for it (`leaveOutEdgeAlbums`) unless said otherwise: the slice the page ends up in, and the second
  * requests made for albums
  */
-async function loadPage({page, slices = [], bottomSlice, offsetId = 0, addOffset = 0, offsetIdOffset, leaveOutEdgeAlbums = true}: {
+async function loadPage({page, slices = [], bottomSlice, offsetId = 0, addOffset = 0, offsetIdOffset, leaveOutEdgeAlbums = true, overwrite}: {
   page: [mid: number, groupedId?: string][],
   leaveOutEdgeAlbums?: boolean,
+  overwrite?: boolean,
   slices?: number[][],
   bottomSlice?: number[],
   offsetId?: number,
@@ -45,7 +46,7 @@ async function loadPage({page, slices = [], bottomSlice, offsetId = 0, addOffset
     historyStorage._maxId = bottomSlice[0];
   }
 
-  const fills: {offsetId: number}[] = [];
+  const fills: {offsetId: number, overwrite?: boolean}[] = [];
   const manager = new AppMessagesManager() as any;
   Object.assign(manager, {
     appPeersManager: {getPeerMigratedTo: (): PeerId => undefined},
@@ -72,7 +73,7 @@ async function loadPage({page, slices = [], bottomSlice, offsetId = 0, addOffset
   } as MessagesMessages.messagesChannelMessages;
   manager.requestHistory = () => Promise.resolve(result);
 
-  await manager.fillHistoryStorage({peerId: PEER_ID, historyStorage, offsetId, addOffset, limit: page.length, leaveOutEdgeAlbums});
+  await manager.fillHistoryStorage({peerId: PEER_ID, historyStorage, offsetId, addOffset, limit: page.length, leaveOutEdgeAlbums, overwrite});
 
   const pageMid = page.find(([mid]) => historyStorage.history.findSlice(mid))?.[0];
   return {history: pageMid ? Array.from(historyStorage.history.findSlice(pageMid).slice) : [], fills, maxId: historyStorage.maxId};
@@ -153,6 +154,19 @@ describe('an album a page of the history ends in', () => {
     expect(fills.map(({offsetId}) => offsetId)).toEqual([108]);
   });
 
+  // * a page that must not wait on reads already under way must not wait on one for an album either
+  it('is asked for as anew as the page is', async() => {
+    const {fills} = await loadPage({
+      page: [[108, 'b'], [107, 'b'], [106, 'b']],
+      offsetId: 110,
+      addOffset: -2,
+      offsetIdOffset: 10,
+      overwrite: true
+    });
+
+    expect(fills.map(({overwrite}) => overwrite)).toEqual([true]);
+  });
+
   it('stays at an end of the history the slice knows, which nothing goes on past', async() => {
     // * not the bottom end by itself (offset_id_offset 5 with 4 newer), as the server answers for a basic group
     const {history, fills, maxId} = await loadPage({
@@ -192,5 +206,22 @@ describe('an album a page of the history ends in', () => {
 
     expect(history).toEqual([108, 107, 106, 105, 104]);
     expect(fills.map(({offsetId}) => offsetId)).toEqual([108, 104]);
+  });
+});
+
+// * the option is how a chat's opening reaches the API client's sharing of identical requests
+describe('a history read asked for anew', () => {
+  it.each([true, undefined])('says so to the API client (%s)', async(overwrite) => {
+    const invokeApiSingleProcess = vi.fn((_request: {options: {overwrite?: boolean}}) => new Promise<never>(() => {}));
+    const manager = new AppMessagesManager() as any;
+    Object.assign(manager, {
+      apiManager: {invokeApiSingleProcess},
+      appPeersManager: {getInputPeerById: (): object => ({})},
+      getChannelAvailableMinIdGeneration: () => 0
+    });
+
+    manager.requestHistory({peerId: PEER_ID, historyType: HistoryType.Chat, overwrite});
+
+    expect(invokeApiSingleProcess.mock.calls[0][0].options.overwrite).toBe(!!overwrite);
   });
 });

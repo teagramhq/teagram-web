@@ -448,6 +448,8 @@ export type RequestHistoryOptions = {
   // * a page may leave out an album its edge cuts, which comes whole with the next page, rather than wait for a second
   // * request to fill it: for a reader that tells the end by `isEnd` only, not by a page shorter than asked for
   leaveOutEdgeAlbums?: boolean,
+  // * sent anew, rather than join an identical request under way, which may be waiting out its retries
+  overwrite?: boolean,
   previewOnly?: boolean,                  // ! FOR INNER USE ONLY
   recursion?: boolean,                  // ! FOR INNER USE ONLY
   historyType?: HistoryType,            // ! FOR INNER USE ONLY
@@ -14218,24 +14220,6 @@ export class AppMessagesManager extends AppManager {
     return historyResult;
   }
 
-  // * for a caller opening a message, which must not wait on the reads of an earlier try: those of its
-  // * page, of the newest page (read for a last message) and of an album cut by the page's edge. An
-  // * upgraded group's older messages are read from the group it was. Other reads stay shared
-  public forgetPendingHistory(peerId: PeerId, mid: number, threadId?: number) {
-    const peers = [peerId, this.getMigration(peerId)?.prev].filter(Boolean)
-    .map((peerId) => JSON.stringify(this.appPeersManager.getInputPeerById(peerId)));
-    const offsetIds = [0, getServerMessageId(mid)];
-    const topicId = threadId ? getServerMessageId(threadId) : undefined;
-    const isAlbumRest = ({limit, add_offset}: MessagesGetHistory) =>
-      limit === (MESSAGES_ALBUM_MAX_SIZE + 1) * 2 && add_offset === -(MESSAGES_ALBUM_MAX_SIZE + 1);
-    const ofTarget = (params: MessagesGetHistory & {msg_id?: number}) =>
-      peers.includes(JSON.stringify(params.peer)) &&
-      params.msg_id === topicId &&
-      (offsetIds.includes(params.offset_id) || isAlbumRest(params));
-    this.apiManager.forgetSingleProcess('messages.getHistory', ofTarget);
-    this.apiManager.forgetSingleProcess('messages.getReplies', ofTarget);
-  }
-
   public requestHistory(
     requestOptions: RequestHistoryOptions,
     overwrite = false
@@ -14404,7 +14388,7 @@ export class AppMessagesManager extends AppManager {
       options: {
         // timeout: APITIMEOUT,
         noErrorBox: true,
-        overwrite
+        overwrite: overwrite || !!requestOptions.overwrite
       },
       processResult: (historyResult) => {
         assumeType<Exclude<MessagesMessages, MessagesMessages.messagesMessagesNotModified>>(historyResult);
