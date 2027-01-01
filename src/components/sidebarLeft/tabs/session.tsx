@@ -7,6 +7,7 @@ import SessionInfoRow from '@components/sidebarLeft/tabs/sessionInfoRow';
 import {useSuperTab} from '@components/solidJsTabs/superTabProvider';
 import type {AppSessionTab} from '@components/solidJsTabs/tabs';
 import {formatDate} from '@helpers/date';
+import describeSession, {unnamedDevice} from '@helpers/describeSession';
 import {getRowIconBackgroundImage} from '@helpers/rowIconBackground';
 import getSessionPlatformIcon from '@helpers/sessionPlatformIcon';
 import {i18n} from '@lib/langPack';
@@ -19,8 +20,7 @@ export default function SessionTab() {
   const isCurrent = () => !!authorization().pFlags.current;
   const icon = () => getSessionPlatformIcon(authorization());
 
-  const application = () => [authorization().app_name, authorization().app_version].filter(Boolean).join(' ');
-  const system = () => authorization().system_version || authorization().platform;
+  const description = () => describeSession(authorization());
   const location = () => [authorization().region, authorization().country].filter(Boolean).join(', ');
 
   const terminate = async() => {
@@ -47,7 +47,7 @@ export default function SessionTab() {
         />
         <MediaHeader.Title class={styles.deviceName}>
           {/* a name the device gave itself, in whatever script: ordered by its own letters */}
-          <span dir="auto">{authorization().device_model || application()}</span>
+          <span dir="auto">{description().device || description().application || unnamedDevice()}</span>
         </MediaHeader.Title>
         <MediaHeader.Subtitle color="secondary">
           {isCurrent() ?
@@ -63,8 +63,8 @@ export default function SessionTab() {
         name="Info"
         caption={location() ? 'AuthSessions.View.LocationInfo' : undefined}
       >
-        <SessionInfoRow label={i18n('AuthSessions.View.Application')} value={application()} />
-        <SessionInfoRow label={i18n('AuthSessions.View.System')} value={system()} />
+        <SessionInfoRow label={i18n('AuthSessions.View.Application')} value={description().application} />
+        <SessionInfoRow label={i18n('AuthSessions.View.System')} value={description().system} />
         <SessionInfoRow label={i18n('AuthSessions.View.Location')} value={location()} />
       </Section>
 

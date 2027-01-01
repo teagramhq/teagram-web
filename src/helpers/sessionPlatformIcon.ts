@@ -1,4 +1,5 @@
 import type {Authorization} from '@layer';
+import {isShortName} from '@helpers/deviceName';
 
 /**
  * Platform icon for an active session. The api_id lists identify the official
@@ -9,10 +10,10 @@ import type {Authorization} from '@layer';
  */
 
 const ANDROID_API_IDS = new Set([5, 6, 24, 1026, 1083, 2458, 2521, 21724]);
-const DESKTOP_API_IDS = new Set([2040, 17349, 611335]);
+export const DESKTOP_API_IDS = new Set([2040, 17349, 611335]);
 const MAC_API_IDS = new Set([2834]);
 const IOS_API_IDS = new Set([1, 7, 10840, 16352]);
-const WEB_API_IDS = new Set([2496, 739222, 1025907]);
+export const WEB_API_IDS = new Set([2496, 739222, 1025907]);
 
 const BROWSER_MARKERS = ['edg/', 'edgios/', 'edga/', 'chrome', 'safari', 'firefox'];
 
@@ -54,7 +55,8 @@ export default function getSessionPlatformIcon(authorization: Authorization.auth
   if(MAC_API_IDS.has(apiId)) return 'apple_filled';
   if(WEB_API_IDS.has(apiId) || app.includes('web') || platform.includes('web')) return detectWeb(app);
   if(device.includes('chromebook')) return 'devices_filled';
-  if(BROWSER_MARKERS.some((marker) => device.includes(marker))) return detectWeb(app);
+  // a short name says "Edge" or "Browser" where the user agent had a marker
+  if(isShortName(authorization.device_model) || BROWSER_MARKERS.some((marker) => device.includes(marker))) return detectWeb(app);
   if(device.includes('iphone') || device.includes('ipad')) return 'apple_filled';
   if(IOS_API_IDS.has(apiId)) return 'apple_filled';
 

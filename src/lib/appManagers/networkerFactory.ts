@@ -12,6 +12,7 @@ import {AppManager} from '@appManagers/manager';
 import AccountController from '@lib/accounts/accountController';
 import bytesToHex from '@helpers/bytes/bytesToHex';
 import {getEnvironment} from '@environment/utils';
+import getDeviceName from '@helpers/deviceName';
 
 export class NetworkerFactory extends AppManager {
   private networkers: MTPNetworker[] = [];
@@ -52,7 +53,7 @@ export class NetworkerFactory extends AppManager {
       timeManager: this.timeManager,
       getInitConnectionParams: () => ({
         id: App.id,
-        deviceModel: this.customDeviceModel || getEnvironment().USER_AGENT || 'Unknown UserAgent',
+        deviceModel: this.customDeviceModel || getDeviceName(getEnvironment().USER_AGENT, getEnvironment().IS_APPLE_MOBILE),
         systemVersion: navigator.platform || 'Unknown Platform',
         version: App.version + (App.isMainDomain ? ' ' + App.suffix : ''),
         systemLangCode: navigator.language || 'en',
