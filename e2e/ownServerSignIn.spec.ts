@@ -256,7 +256,7 @@ for(const [refused, key] of [['anything', ''], ['the typed name', 'teagram.serve
   });
 }
 
-test('a key exchange refused at the limit leaves the username step, and a later try works', async({page}, testInfo) => {
+test('after a refused key exchange, a later try answered at app-call level shows the password step', async({page}, testInfo) => {
   const seen = await openWeb(page, testInfo, {refuseExchanges: true, api: {registrationMode: 'closed', held: true}});
 
   await appTookOver(page);

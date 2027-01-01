@@ -591,6 +591,7 @@ describe('private artifact runtime public assets', () => {
       ...readOwnServerKeys(),
       ...readOwnServerKeys(repositoryRoot, ['scripts/fixtures/private-mtproto-public.pem'])
     ])}';`],
+    ['an own server key list without the reviewed key', `const ownServerKeys = '${ownServerKeysDefinition([])}';`],
     ['no own server key list', '']
   ])('rejects an artifact with %s', (_, keyListLine) => {
     const directory = temporaryArtifact();
