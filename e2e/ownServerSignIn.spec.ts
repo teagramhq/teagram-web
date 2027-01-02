@@ -788,6 +788,8 @@ test('a chat link for a third server, opened on the way back to Teagram\'s, keep
 
 for(const saved of [OTHER_HOST, 'server.teagram.io']) {
   for(const [kind, code] of [['without a host', INVITE_CODE], ['naming web.teagram.io', hostedInvite('web.teagram.io')]]) {
+    // server.teagram.io takes one without a host, see below
+    if(saved === 'server.teagram.io' && code === INVITE_CODE) continue;
     test(`an invite ${kind} is refused with ${saved} saved and reaches no form`, async({page}, testInfo) => {
       const seen = await openWeb(page, testInfo, {hash: `#~${code}`, api: {registrationMode: 'invite'}, storage: {
         'teagram.server-choice.v1': saved
@@ -809,6 +811,23 @@ for(const saved of [OTHER_HOST, 'server.teagram.io']) {
     });
   }
 }
+
+test('an invite without a host opens "Create account" with server.teagram.io saved, and stays out of storage', async({page}, testInfo) => {
+  const seen = await openWeb(page, testInfo, {hash: `#~${INVITE_CODE}`, api: {registrationMode: 'invite'}, storage: {
+    'teagram.server-choice.v1': 'server.teagram.io'
+  }});
+  await appTookOver(page);
+
+  // the link handlers load on demand
+  await expect(card(page).getByRole('textbox', {name: 'Invite link or code'})).toHaveValue(INVITE_SECRET, {timeout: 90_000});
+  await expect(card(page).getByRole('status').filter({hasText: /This link/})).toHaveCount(0);
+  await expectNoFullScreenPages(page);
+  expect(await page.evaluate(() => localStorage.getItem('teagram.server-choice.v1'))).toBe('server.teagram.io');
+  for(const place of [await storedPlaces(page), seen.requests.join('\n')]) {
+    expect(place).not.toContain(INVITE_CODE);
+    expect(place).not.toContain(INVITE_SECRET);
+  }
+});
 
 for(const action of ['Next', 'Create account']) {
   test(`"${action}" with the saved host left unchanged goes on on that server`, async({page}, testInfo) => {
