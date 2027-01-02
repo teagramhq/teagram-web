@@ -291,8 +291,15 @@ const noteOpenedLink = () => {
 // * app counts them from this time
 const linkClock = globalThis as {__TEAGRAM_LINK_ASKED_AT__?: number};
 const isPrivatePost = (fragment: string) => /^#~Q[w-z0-9_-]/.test(fragment);
+// * the link the time is kept for: the passcode lock takes it out of the address and puts it back
+let timedPost: string;
 const timePrivatePost = () => {
-  if(isPrivatePost(location.hash)) linkClock.__TEAGRAM_LINK_ASKED_AT__ = Date.now();
+  const {hash} = location;
+  const askedAt = linkClock.__TEAGRAM_LINK_ASKED_AT__;
+  // * 0: a sign-in card has been up, and the app times what waits behind it
+  if(!isPrivatePost(hash) || askedAt === 0 || askedAt && hash === timedPost) return;
+  timedPost = hash;
+  linkClock.__TEAGRAM_LINK_ASKED_AT__ = Date.now();
 };
 const openedLinkSinceStartup = () => linkOpened || getPrivateUsernameInviteCaptureCount() > capturesAtStart;
 

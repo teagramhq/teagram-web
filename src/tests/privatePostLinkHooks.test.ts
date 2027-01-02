@@ -376,7 +376,9 @@ describe('a private post link whose code is still loading', () => {
 
       navigateAuth({name: 'signIn'});
 
-      expect((globalThis as any).__TEAGRAM_LINK_ASKED_AT__).toBeUndefined();
+      // * 0 is no time: the app gives the link its own
+      expect((globalThis as any).__TEAGRAM_LINK_ASKED_AT__).toBe(0);
+      delete (globalThis as any).__TEAGRAM_LINK_ASKED_AT__;
     });
 
     // * a tab opened for a linked server looks up first whether it may route the link

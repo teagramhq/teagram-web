@@ -1,4 +1,4 @@
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {MTProtoTarget} from '@config/mtprotoTarget';
 import {getReservedInviteAccountProfileRejection} from '@/lib/reservedInviteAccountProfile';
 import {ACTIVE_SERVER_ID_KEY} from '@config/serverSelection';
@@ -68,6 +68,20 @@ async function expectIdentityChange() {
   expect(document.querySelector(selector)).toBeNull();
   expect(document.body.textContent).toContain('This server no longer matches the identity pinned in this browser');
 }
+
+// a start made by an earlier test still listens on this window, and would time the next one's links
+const hashListeners: EventListener[] = [];
+const addEventListener = window.addEventListener.bind(window);
+beforeEach(() => {
+  vi.spyOn(window, 'addEventListener').mockImplementation((type: string, listener: any, options?: any) => {
+    if(type === 'hashchange') hashListeners.push(listener);
+    addEventListener(type, listener, options);
+  });
+});
+afterEach(() => {
+  hashListeners.splice(0).forEach((listener) => window.removeEventListener('hashchange', listener));
+  vi.mocked(window.addEventListener).mockRestore?.();
+});
 
 describe('bootstrap private username invite account handoff', () => {
   afterEach(() => {
@@ -504,8 +518,25 @@ describe('bootstrap private username invite account handoff', () => {
       expect(await later(() => button.click())).toBe(openedAt);
       expect(await later(() => key('Enter'))).toBe(openedAt);
 
-      const now = await later(() => window.dispatchEvent(new Event('hashchange')));
+      const goTo = (hash: string) => () => {
+        history.replaceState(history.state, '', '/' + hash);
+        window.dispatchEvent(new Event('hashchange'));
+      };
+      // * the passcode lock takes the link out of the address, and its unlock puts it back
+      expect(await later(goTo(''))).toBe(openedAt);
+      expect(await later(goTo('#~QwEqAg'))).toBe(openedAt);
+
+      let now = await later(goTo('#~QwEqAw'));
       expect(now).toBe(Date.now());
+
+      // * the same link, opened again once the app has taken it
+      delete runtime.__TEAGRAM_LINK_ASKED_AT__;
+      now = await later(goTo('#~QwEqAw'));
+      expect(now).toBe(Date.now());
+
+      // * a sign-in card is up
+      runtime.__TEAGRAM_LINK_ASKED_AT__ = 0;
+      expect(await later(goTo('#~QwEqAg'))).toBe(0);
     } finally {
       delete runtime.__TEAGRAM_LINK_ASKED_AT__;
       button.remove();
