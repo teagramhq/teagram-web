@@ -4,23 +4,39 @@ import {createAppChunkGroup} from '../../scripts/appChunkGroup';
 
 const id = (path: string) => resolve('/repo', path);
 
-const graph: Record<string, string[]> = {
-  'src/index.ts': ['src/lib/rootScope.ts'],
-  'src/pages/mountAuthFlow.tsx': ['src/components/button.ts'],
-  'src/pages/bootstrapIm.ts': ['src/lib/rootScope.ts'],
-  'src/lib/appDialogsManager.ts': ['src/lib/rootScope.ts', 'src/lib/appImManager.ts'],
-  'src/lib/solidjs/hotReloadGuardValue.ts': ['src/components/popups/limit.ts'],
-  'src/lib/appImManager.ts': ['src/lib/appDialogsManager.ts'],
-  'src/components/popups/limit.ts': ['src/components/button.ts'],
-  'src/lib/rootScope.ts': [],
-  'src/components/button.ts': [],
-  'src/components/stories/viewer.tsx': []
+// * [what it imports, what it imports lazily]
+const graph: Record<string, [string[], string[]?]> = {
+  'src/bootstrap.ts': [['src/config/serverSelection.ts'], [
+    'src/index.ts',
+    'src/bootstrapServerCard.ts',
+    'src/components/popups/simpleConfirmation.tsx'
+  ]],
+  'src/bootstrapServerCard.ts': [['src/components/button.ts']],
+  'src/components/popups/simpleConfirmation.tsx': [['src/lib/apiManagerProxy.ts']],
+  'src/index.ts': [
+    ['src/lib/apiManagerProxy.ts', 'src/config/serverSelection.ts'],
+    ['src/pages/mountAuthFlow.tsx']
+  ],
+  'src/pages/mountAuthFlow.tsx': [['src/pages/AuthCardsHost.tsx', 'src/components/ripple.ts']],
+  'src/pages/AuthCardsHost.tsx': [[], ['src/pages/cards/SignUpCard.tsx']],
+  'src/pages/cards/SignUpCard.tsx': [['src/components/avatarEdit.ts'], ['src/components/mediaEditor.ts']],
+  'src/lib/appDialogsManager.ts': [[
+    'src/lib/apiManagerProxy.ts',
+    'src/components/button.ts',
+    'src/components/ripple.ts',
+    'src/components/avatarEdit.ts',
+    'src/lib/appImManager.ts',
+    'src/config/serverSelection.ts'
+  ]],
+  'src/lib/solidjs/hotReloadGuardValue.ts': [['src/components/popups/limit.ts']],
+  'src/lib/appImManager.ts': [['src/lib/appDialogsManager.ts'], ['src/components/stories/viewer.tsx']]
 };
 
 const ctx = {
   getModuleInfo: (moduleId: string) => {
     const path = Object.keys(graph).find((path) => id(path) === moduleId);
-    return path ? {importedIds: graph[path].map(id)} as any : null;
+    const [imported = [], lazy = []] = path ? graph[path] : [];
+    return {importedIds: imported.map(id), dynamicallyImportedIds: lazy.map(id)} as any;
   }
 };
 
@@ -38,9 +54,18 @@ test('what only the signed-in app imports loads as one chunk', () => {
   }
 });
 
-test('what the signed-out page needs too stays out of it', () => {
-  expect(chunkOf('src/lib/rootScope.ts')).toBe('app-shared');
-  expect(chunkOf('src/components/button.ts')).toBe('app-shared');
+// * a chunk runs whole as soon as one of its modules is imported, so modules that run at different times are apart
+test('what starts the workers is in no chunk that loads before a server is set', () => {
+  const workers = chunkOf('src/lib/apiManagerProxy.ts');
+  expect(workers).toBe('app-shared');
+
+  expect(chunkOf('src/config/serverSelection.ts')).toBe('app-entry'); // * the entry imports it
+  expect(chunkOf('src/components/button.ts')).toBeNull(); // * the server picker does
+});
+
+test('what the sign-in screens import does not bring the app with it', () => {
+  expect(chunkOf('src/components/ripple.ts')).toBe('app-auth');
+  expect(chunkOf('src/components/avatarEdit.ts')).toBeNull(); // * a card loaded on demand
 });
 
 test('what is loaded on demand, or only before sign-in, is left alone', () => {
