@@ -10,6 +10,9 @@ import {createObfuscatedReader, isKeyExchangeStart} from './obfuscatedSocket';
 
 const APP = 'https://web.teagram.io';
 const OTHER_HOST = 'second-server.example.test';
+// none of them is `server.teagram.io`, however close
+const LOOKALIKES = ['server.teagram.io:443', 'server.teagram.io.example.org', 'notserver.teagram.io'];
+const hostnameOf = (server: string) => new URL(`https://${server}`).hostname;
 const INVITE_SECRET = 'b'.repeat(64);
 const USERNAME = 'Alice_123';
 
@@ -56,6 +59,9 @@ async function openWeb(page: Page, testInfo: TestInfo, options: MockOptions = {}
     exchanges: 0,
     sockets: [] as string[],
     requests: [] as string[],
+    // what each request carried, and each call of the app's as it stood before the mock answered it
+    carried: [] as string[],
+    calls: [] as string[],
     documents: 0,
     pageErrors: [] as string[]
   };
@@ -64,6 +70,8 @@ async function openWeb(page: Page, testInfo: TestInfo, options: MockOptions = {}
     const request = route.request();
     const url = new URL(request.url());
     seen.requests.push(request.url());
+    const body = request.postDataBuffer();
+    seen.carried.push(JSON.stringify(await request.allHeaders()), body?.toString('latin1') ?? '', body?.toString('hex') ?? '');
     if(url.origin === APP && url.pathname === '/teagram-config.json' && options.config) {
       await route.fulfill({json: options.config});
     } else if(url.origin === APP && url.pathname === '/src/index.ts' && options.appFails) {
@@ -81,7 +89,7 @@ async function openWeb(page: Page, testInfo: TestInfo, options: MockOptions = {}
       } else {
         await route.fulfill({response});
       }
-    } else if(url.pathname === '/.well-known/teagramd/client' && (url.hostname === 'server.teagram.io' || url.hostname === OTHER_HOST)) {
+    } else if(url.pathname === '/.well-known/teagramd/client' && ['server.teagram.io', OTHER_HOST, ...LOOKALIKES.map(hostnameOf)].includes(url.hostname)) {
       if(options.discoveryDelay) await new Promise((done) => setTimeout(done, options.discoveryDelay));
       const own = url.hostname === 'server.teagram.io';
       if(own && options.ownUnreachable) {
@@ -112,7 +120,11 @@ async function openWeb(page: Page, testInfo: TestInfo, options: MockOptions = {}
     readSocket(socket, () => ++seen.exchanges, !!options.refuseExchanges);
   });
 
-  if(options.api) await page.addInitScript(mockApi, options.api);
+  if(options.api) {
+    // outside the page, so that no reload loses them
+    await page.exposeFunction('__recordCall', (call: string) => seen.calls.push(call));
+    await page.addInitScript(mockApi, options.api);
+  }
   if(options.storage) {
     await page.addInitScript((storage) => {
       if(sessionStorage.getItem('__seeded')) return;
@@ -147,6 +159,13 @@ function mockApi(api: {registrationMode: string, humanCheck?: boolean, held?: bo
       const invoke = proxy.invoke.bind(proxy);
       const calls: string[] = ((window as any).__calls = []);
       proxy.invoke = (type: string, payload: any, ...args: any[]) => {
+        // bytes as hex, which a secret sent that way would then read as
+        (window as any).__recordCall(JSON.stringify([type, payload], (_key, value) => {
+          if(typeof(value) === 'bigint') return String(value);
+          if(!ArrayBuffer.isView(value)) return value;
+          const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+          return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+        }));
         if(api.held && !(window as any).__answerCalls) return invoke(type, payload, ...args);
         if(type === 'manager' && payload?.name === 'apiManager') {
           if(payload.method === 'getAppConfig') return Promise.resolve({registration_mode: api.registrationMode});
@@ -786,29 +805,64 @@ test('a chat link for a third server, opened on the way back to Teagram\'s, keep
   await expect(serverField(page)).toHaveValue('gone.example.test');
 });
 
-for(const saved of [OTHER_HOST, 'server.teagram.io']) {
+for(const saved of [OTHER_HOST, ...LOOKALIKES, 'server.teagram.io']) {
   for(const [kind, code] of [['without a host', INVITE_CODE], ['naming web.teagram.io', hostedInvite('web.teagram.io')]]) {
+    // server.teagram.io takes one without a host, see below
+    if(saved === 'server.teagram.io' && code === INVITE_CODE) continue;
     test(`an invite ${kind} is refused with ${saved} saved and reaches no form`, async({page}, testInfo) => {
       const seen = await openWeb(page, testInfo, {hash: `#~${code}`, api: {registrationMode: 'invite'}, storage: {
         'teagram.server-choice.v1': saved
       }});
-      if(saved === OTHER_HOST) {
+      if(saved !== 'server.teagram.io') {
         await page.getByRole('dialog', {name: 'Confirm this server'}).getByRole('button', {name: 'Confirm'}).click();
       }
       await appTookOver(page);
+      // it talks to that server, so what it never sends there means something
+      await expect.poll(() => seen.sockets, {timeout: 30_000}).toContain(hostnameOf(saved));
 
       await expect(card(page).getByRole('status').filter({hasText: /This link/})).toBeVisible();
       // the app's handlers for links load on demand
       await page.waitForTimeout(3000);
       await expect(card(page).getByRole('textbox', {name: 'Invite link or code'})).toHaveCount(0);
       expect(await page.evaluate(() => !!(window as any).__teagramPrivateUsernameInvitePending)).toBe(false);
-      for(const place of [await storedPlaces(page), seen.requests.join('\n')]) {
+
+      // signing in sends the calls that could take the invite along, before and after a reload
+      const signIns = () => seen.calls.filter((call) => call.includes('auth.signIn')).length;
+      for(const document of [1, 2]) {
+        if(document === 2) {
+          await page.reload({waitUntil: 'domcontentloaded'});
+          await appTookOver(page);
+        }
+        await username(page).fill(USERNAME);
+        await next(page).click();
+        await expect.poll(signIns, {timeout: 90_000}).toBe(document);
+        await expect(card(page).getByRole('textbox', {name: 'Password'})).toBeVisible();
+      }
+
+      for(const place of [await storedPlaces(page), ...[seen.requests, seen.carried, seen.calls].map((list) => list.join('\n'))]) {
         expect(place).not.toContain(code);
         expect(place).not.toContain(INVITE_SECRET);
       }
     });
   }
 }
+
+test('an invite without a host opens "Create account" with server.teagram.io saved, and stays out of storage', async({page}, testInfo) => {
+  const seen = await openWeb(page, testInfo, {hash: `#~${INVITE_CODE}`, api: {registrationMode: 'invite'}, storage: {
+    'teagram.server-choice.v1': 'server.teagram.io'
+  }});
+  await appTookOver(page);
+
+  // the link handlers load on demand
+  await expect(card(page).getByRole('textbox', {name: 'Invite link or code'})).toHaveValue(INVITE_SECRET, {timeout: 90_000});
+  await expect(card(page).getByRole('status').filter({hasText: /This link/})).toHaveCount(0);
+  await expectNoFullScreenPages(page);
+  expect(await page.evaluate(() => localStorage.getItem('teagram.server-choice.v1'))).toBe('server.teagram.io');
+  for(const place of [await storedPlaces(page), seen.requests.join('\n')]) {
+    expect(place).not.toContain(INVITE_CODE);
+    expect(place).not.toContain(INVITE_SECRET);
+  }
+});
 
 for(const action of ['Next', 'Create account']) {
   test(`"${action}" with the saved host left unchanged goes on on that server`, async({page}, testInfo) => {

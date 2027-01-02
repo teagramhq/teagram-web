@@ -7,6 +7,19 @@ export function isOwnServerHost(host: string) {
   return host === DEFAULT_SERVER_HOST || host === 'server.teagram.io';
 }
 
+// A v1 link without a host is Teagram's server's, also for a page connected to it under exactly its
+// other name, and for nothing else is that name `DEFAULT_SERVER_HOST`'s. Decided for one link and the
+// host the page is connected to, with a rule each for chat links and for sign-up invites
+export const HOSTLESS_LINK_HOST = 'server.teagram.io';
+
+export function opensHostlessChatLink(link: {type: number, host?: string}, connectedHost: string) {
+  return link.type !== 5 && !link.host && connectedHost === HOSTLESS_LINK_HOST;
+}
+
+export function opensHostlessInvite(inviteHost: string, connectedHost: string) {
+  return !inviteHost && connectedHost === HOSTLESS_LINK_HOST;
+}
+
 export const CROSS_SERVER_PROFILE_CONTEXT_KEY = 'teagram.cross-server-profile-context.v1';
 export const CROSS_SERVER_PROFILE_QUERY_PARAM = '__tg_cross_server_profile';
 export const PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_KEY = 'teagram.private-invite-account-profile.v1';

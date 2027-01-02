@@ -1,4 +1,4 @@
-import {DEFAULT_SERVER_HOST, isOwnServerHost} from '@config/serverHost';
+import {DEFAULT_SERVER_HOST, HOSTLESS_LINK_HOST, isOwnServerHost, opensHostlessChatLink, opensHostlessInvite} from '@config/serverHost';
 import {getCapturedPrivateUsernameInvite, subscribeToCapturedPrivateUsernameInviteFragment} from '@helpers/capturePrivateUsernameInvite';
 import {cancelCarriedPress} from '@helpers/serverUsername';
 
@@ -73,17 +73,30 @@ export const namesLinkHost = (fragment: string) => /^#~[YZ]/.test(fragment);
 const loadDecoder = () => import('@lib/fragmentLink');
 
 // Rejects when the decoder does not load, also on a second try; `undefined` is a link it can't read
-export async function readLinkHost(fragment: string) {
+async function readLink(fragment: string) {
   const {decodeFragmentLink} = await loadDecoder().catch((error) => {
     console.error('Could not load the link decoder, retrying', error);
     return loadDecoder();
   });
   try {
-    return decodeFragmentLink(fragment).host;
+    return decodeFragmentLink(fragment);
   } catch(error) {
     console.error('Could not read the link', error);
     return;
   }
+}
+
+export async function readLinkHost(fragment: string) {
+  return (await readLink(fragment))?.host;
+}
+
+// A link without a host that `server` opens all the same. One that can't be read is not: it is
+// refused there as on any server but web.teagram.io
+export async function opensWithoutHost(fragment: string, server: string) {
+  if(server !== HOSTLESS_LINK_HOST || !fragment.startsWith('#~') || namesLinkHost(fragment)) return false;
+  const link = await readLink(fragment).catch((error): undefined => void console.error('Could not check the link', error) as undefined);
+  if(!link) return false;
+  return link.type === 5 ? opensHostlessInvite(link.host, server) : opensHostlessChatLink(link, server);
 }
 
 export async function isForTeagramServer(fragment: string) {
@@ -103,18 +116,24 @@ export async function isUnreadableLink(fragment: string) {
 }
 
 // A link for Teagram's server, when another server is used instead, is dropped: its code leaves the
-// address and memory, and only the fact stays. `rejected` is a link that startup refused.
-export async function dropWaitingLink(host: string, unreadable?: boolean, rejected?: string) {
+// address and memory, and only the fact stays. `rejected` is a link that startup refused. Answers
+// whether anything was dropped.
+export async function dropWaitingLink(host: string, unreadable?: boolean, rejected?: string): Promise<boolean | void> {
   const address = location.hash;
   const captured = getCapturedPrivateUsernameInvite();
-  const invite = captured !== undefined &&
-    (captured === rejected || !captured.startsWith('#~Z') || await isForTeagramServer(captured));
-  const link = address.startsWith('#~') && location.hash === address;
-  if(!invite && !link && rejected === undefined) return;
+  // one that `host` opens all the same waits on
+  const checked = host === HOSTLESS_LINK_HOST;
+  const invite = captured !== undefined && (captured === rejected ||
+    (!captured.startsWith('#~Z') || await isForTeagramServer(captured)) &&
+    !(checked && await opensWithoutHost(captured, host)));
+  const stays = checked && address !== rejected && await opensWithoutHost(address, host);
+  const link = !stays && address.startsWith('#~') && location.hash === address;
+  if(!invite && !link && rejected === undefined) return false;
   // not a newer one that arrived while this one was being read
   if(invite && getCapturedPrivateUsernameInvite() === captured) getCapturedPrivateUsernameInvite(true);
   if(link) history.replaceState(history.state, '', `${location.pathname}${location.search}`);
   refuseServerLink(unreadable ? 'Teagram.Server.LinkUnopened' : getRefusedServerLinkKey(host), host);
+  return true;
 }
 
 async function refuseOpenedLink(server: string, hash: string, latest: () => boolean) {
@@ -122,6 +141,11 @@ async function refuseOpenedLink(server: string, hash: string, latest: () => bool
   const unread = (error: unknown): undefined => void console.error('Could not read the opened link', error) as undefined;
   const host = namesLinkHost(hash) && await readLinkHost(hash).catch(unread);
   if(host && host !== DEFAULT_SERVER_HOST) return;
+  // the app's to open, and as the latest action it ends the line about one refused before
+  if(server === HOSTLESS_LINK_HOST && await opensWithoutHost(hash, server)) {
+    if(latest()) dismissRefusedServerLink();
+    return;
+  }
   const unreadable = await isUnreadableLink(hash);
   if(!latest()) return;
   // the app would otherwise put the code back in the address
@@ -143,8 +167,9 @@ async function refuseOpenedLink(server: string, hash: string, latest: () => bool
 }
 
 // Once the app runs on another server than web.teagram.io, it can't open a chat link for Teagram's
-// server: the link is dropped and told, as one that arrives before the app is. An invite has its
-// own capture, registered earlier, which takes it out of the address first.
+// server, but for one without a host on server.teagram.io: the link is dropped and told, as one that
+// arrives before the app is. An invite has its own capture, registered earlier, which takes it out of
+// the address first.
 export function refuseOpenedLinks(server: string) {
   // The latest link wins: one still being read when another arrives is neither dropped nor told.
   // The address does not say so by itself, as the app also clears a link it can't open.

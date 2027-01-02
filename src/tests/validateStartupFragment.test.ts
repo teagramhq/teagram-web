@@ -36,7 +36,8 @@ describe('startup fragment validation', () => {
     await expect(validateStartupFragment('#~QQHDpNc', undefined, 'web.teagram.io')).resolves.toBe(false);
 
     expect(mocks.logError).toHaveBeenCalledWith('Could not parse saved server choice for fragment validation', failure);
-    expect(mocks.isDispatchableFragment).toHaveBeenCalledWith('#~QQHDpNc', false);
+    // no server to open it on can be told
+    expect(mocks.isDispatchableFragment).toHaveBeenCalledWith('#~QQHDpNc', false, undefined);
   });
 
   it('preserves a newer route when delayed startup validation rejects the original fragment', async() => {

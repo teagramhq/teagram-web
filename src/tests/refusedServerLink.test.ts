@@ -153,7 +153,7 @@ describe('a chat link opened once the app runs on another server', () => {
   it.each([
     ['without a host', chatLink(), 'chat.example', 'Teagram.Server.LinkRefused'],
     ['that names web.teagram.io', chatLink('web.teagram.io'), 'chat.example', 'Teagram.Server.LinkRefused'],
-    ['without a host, on server.teagram.io', chatLink(), 'server.teagram.io', 'Teagram.Server.LinkUnopened'],
+    ['that names web.teagram.io, on server.teagram.io', chatLink('web.teagram.io'), 'server.teagram.io', 'Teagram.Server.LinkUnopened'],
     ['that cannot be read', '#~RA', 'chat.example', 'Teagram.Server.LinkUnopened']
   ])('tells that one %s was not opened', async(_name, hash, server, key) => {
     open(server, hash);

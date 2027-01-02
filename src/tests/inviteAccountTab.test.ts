@@ -244,6 +244,44 @@ describe('the account tab for an invite, with an unlisted key of Teagram\'s serv
   });
 });
 
+describe('the account tab for an invite without a host, added on server.teagram.io', () => {
+  it('is handed the invite, which stays out of addresses and storage', async() => {
+    const host = 'server.teagram.io';
+    const id = 'custom-' + 'a'.repeat(64);
+    const taken = appTakingTheInvite();
+    mocks.getActiveServerHost.mockReturnValue(host);
+    mocks.getRuntimeServerId.mockReturnValue(id);
+    mocks.resolveServerProfile.mockResolvedValue(profile(host, id));
+    const stored = vi.spyOn(Storage.prototype, 'setItem');
+    const addressed = [vi.spyOn(history, 'replaceState'), vi.spyOn(history, 'pushState')];
+    const sent = await sendFromSignedInApp();
+    account.arrive('/?account=2');
+
+    await start();
+    await sent.done;
+
+    await vi.waitFor(() => expect(taken).toHaveBeenCalledOnce());
+    const invite = await taken.mock.results[0].value;
+    expect(invite).toMatch(/^#~R/);
+    expect(decodeV1InviteSecret(invite)).toBe(SECRET);
+    expect(mocks.resolveServerProfile).toHaveBeenCalledWith(host);
+    expect(mocks.toastNew).not.toHaveBeenCalled();
+    const places = JSON.stringify([
+      account.open.mock.calls,
+      account.tab.location.replace.mock.calls,
+      addressed.flatMap((spy) => spy.mock.calls),
+      stored.mock.calls,
+      {...localStorage},
+      {...sessionStorage},
+      location.href
+    ]);
+    // what is stored does pass through the spy
+    expect(places).toContain(host);
+    expect(places).not.toContain(SECRET);
+    expect(places).not.toContain(invite.slice(2));
+  });
+});
+
 describe('the account tab for an invite, with a changed key of another server', () => {
   it('stays open on the warning, while its sender drops the invite at once', async() => {
     const id = 'custom-' + 'a'.repeat(64);

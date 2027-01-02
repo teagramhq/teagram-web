@@ -23,6 +23,7 @@ import {
   storeSavedServerTarget,
   writeServerPin
 } from '@config/serverSelection';
+import {HOSTLESS_LINK_HOST} from '@config/serverHost';
 import type {DiscoveredServer, ServerPin} from '@config/serverSelection';
 import {isServiceWorkerForServer} from '@config/serverContext';
 import {discoveryErrorKey} from '@config/serverFailureKeys';
@@ -36,7 +37,7 @@ import {
   reservePrivateUsernameInvite,
   subscribeToCapturedPrivateUsernameInviteFragment
 } from '@helpers/capturePrivateUsernameInvite';
-import {getRefusedServerLink, isUnreadableLink, namesLinkHost, readLinkHost, refuseServerLink} from '@helpers/refusedServerLink';
+import {dismissRefusedServerLink, getRefusedServerLink, isUnreadableLink, namesLinkHost, readLinkHost, refuseServerLink} from '@helpers/refusedServerLink';
 import {
   cancelCarriedPress,
   storeUsernameDraft,
@@ -61,7 +62,7 @@ export type ServerCardDependencies = {
   // once no invite is being handed from this page any more: `false` when one did not arrive
   inviteHandedOver?: () => Promise<boolean>,
   // drops the link waiting for Teagram's server, before `host` is contacted
-  dropWaitingLink: (host: string, unreadable?: boolean, rejected?: string) => Promise<void>,
+  dropWaitingLink: (host: string, unreadable?: boolean, rejected?: string) => Promise<boolean | void>,
   // a tab that adds an account uses the server the first one does
   addingAccount: () => boolean,
   // how many invites had been captured when startup read them
@@ -128,7 +129,7 @@ function isChoiceUnreadable() {
   }
 }
 
-// the saved server, when a link without a host can't be opened on it: any but web.teagram.io
+// the saved server, when it is another than web.teagram.io
 function savedOtherServer() {
   const choice = read(SERVER_CHOICE_KEY);
   if(!choice) return;
@@ -293,15 +294,35 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   const reportUnchanged = (error: unknown) => console.error('Could not change the server', error);
   const reportUnopened = (error: unknown) => console.error('Could not open the link', error);
 
+  // an invite still held that `host` opens, which a reload would lose: web.teagram.io one that is not
+  // on its way elsewhere, server.teagram.io one without a host
+  const holdsInviteFor = (host: string) => {
+    const invite = getCapturedPrivateUsernameInvite();
+    if(invite === undefined || isPrivateUsernameInviteForElsewhere(invite)) return false;
+    return host === DEFAULT_SERVER_HOST || host === HOSTLESS_LINK_HOST && invite.startsWith('#~R');
+  };
+
   async function follow(choice: string) {
-    try {
-      await dependencies.dropWaitingLink(choice);
-    } catch(error) {
-      reportUnreadLink(error);
-      // whose link it is can't be told: it goes, so the reload hands that server nothing
-      await dependencies.dropWaitingLink(choice, true, getCapturedPrivateUsernameInvite());
+    const at = controller;
+    // a link for Teagram's server waits for web.teagram.io, and nothing is dropped for it
+    if(choice !== DEFAULT_SERVER_HOST) {
+      try {
+        await dependencies.dropWaitingLink(choice);
+      } catch(error) {
+        reportUnreadLink(error);
+        // whose link it is can't be told: it goes, so the reload hands that server nothing
+        await dependencies.dropWaitingLink(choice, true, getCapturedPrivateUsernameInvite());
+      }
     }
-    await reloadOnceHandedOver();
+    if(!holdsInviteFor(choice)) {
+      await reloadOnceHandedOver();
+      return;
+    }
+    // something newer has taken over
+    if(controller !== at) return;
+    // the name was typed for another server
+    card.view.username = '';
+    await own(choice, {baseline: choice});
   }
 
   // A reload cuts off an invite that is still being handed from this page to its new tab, and one
@@ -431,6 +452,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     while(settled !== linkPending) await (settled = linkPending);
   }
 
+  // answers `true` when there was nothing to drop
   async function refuseLink(host: string) {
     const own = linkCount;
     const {hash} = location;
@@ -438,8 +460,9 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     const held = getCapturedPrivateUsernameInvite();
     const unreadable = hash.startsWith('#~') && await isUnreadableLink(hash);
     if(own !== linkCount) return;
+    let dropped: boolean | void;
     try {
-      await dependencies.dropWaitingLink(host, unreadable);
+      dropped = await dependencies.dropWaitingLink(host, unreadable);
     } catch(error) {
       reportUnreadLink(error);
       if(own !== linkCount) return;
@@ -460,6 +483,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       }
     }
     if(!card.view.gone) card.view.patch({refused: refusedLine(host)});
+    return dropped === false;
   }
 
   // An invite leaves the address as it is captured: a link that stays there is newer, and replaces it at
@@ -543,6 +567,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   function refusedLine(host: string): BootCardState['refused'] {
     const key = getRefusedServerLink(host);
     return key && {key, args: [bold(host)]};
+  }
+
+  // a link that is opened after a refused one is the latest action: the line about that one is over
+  function dismissRefusedLine() {
+    dismissRefusedServerLink();
+    if(!card.view.gone) card.view.patch({refused: undefined});
   }
 
   const otherServerLink = (): BootCardState['foot'] => addingAccount() ? undefined : 'Teagram.Server.UseAnother';
@@ -654,7 +684,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     }
     let connected = false;
     const unreadable = isChoiceUnreadable();
-    // as at startup: under server.teagram.io, a link without a host is refused
+    // as at startup: under server.teagram.io, each link is checked, and only one without a host stays
     const refuses = unreadable || host !== DEFAULT_SERVER_HOST;
     const base = (): BootCardState => ({createAccount: false, foot: otherServerLink(), refused: refusedLine(host)});
     const waiting = () => view.update({...base(), busy: 'Teagram.Server.Connecting', usernameReadOnly: submit, locked: submit});
@@ -760,13 +790,23 @@ export function createServerCard(dependencies: ServerCardDependencies) {
           return;
         }
       }
-      if(refuses) {
-        linkPending = refuseLink(host).catch(reportUnreadLink);
+      const take = () => {
+        // the link is meant for this server; what was typed before it is not sent with it
+        view.username = '';
+        if(view.state.retry || !attempt.current()) void own(host, {pressed: true, baseline: initialChoice}).catch(reportUnchanged);
+      };
+      if(!refuses) {
+        take();
         return;
       }
-      // the link is meant for this server; what was typed before it is not sent with it
-      view.username = '';
-      if(view.state.retry || !attempt.current()) void own(host, {pressed: true, baseline: initialChoice}).catch(reportUnchanged);
+      const at = controller;
+      linkPending = refuseLink(host).then((stays) => {
+        // not when something newer has taken over
+        if(!stays || unreadable || host !== HOSTLESS_LINK_HOST || controller !== at) return;
+        dismissRefusedLine();
+        // one that waited since before is not a press
+        if(opened) take();
+      }).catch(reportUnreadLink);
     };
 
     if(options.pressed || submit) waiting();
@@ -776,7 +816,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     if(lost || options.resume && isUsernameUnread()) view.patch({error: {key: 'Teagram.Server.SaveFailed'}});
     view.show(options.delay);
     dependencies.setServerSelectionPolicy();
-    // under server.teagram.io, one that waits is dropped before it is contacted
+    // under server.teagram.io, one that waits and is not opened there is dropped before it is contacted
     if(refuses) readMissedLink(true);
     // otherwise the app reads what is there, unless it was opened while the card loaded: that one is
     // read now, as the app drops an invite for another server
@@ -821,8 +861,9 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       }
 
       // The previous server's worker still controls this page: only a reload drops it. Once: a page
-      // that was just reloaded goes on, as the app refuses such a worker itself
-      if(!options.resume && controlledByAnotherServer(profile.id)) {
+      // that was just reloaded goes on, as the app refuses such a worker itself. So does one that
+      // holds an invite for this server, whose app does not reload to drop the worker
+      if(!options.resume && !holdsInviteFor(host) && controlledByAnotherServer(profile.id)) {
         await reloadOnceHandedOver((unedited) => {
           if(!(submit && unedited ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username)) return false;
           try {
@@ -1042,7 +1083,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     // Another server: discovery, its key by pin, the WebSocket probe, then the choice.
     // `baseline` is the choice as it was when this check was asked for; `dropping` is a waiting link
     // on its way out, which the server must not be contacted before
-    async function check(host: string, pressed = NOT_PRESSED, baseline = read(SERVER_CHOICE_KEY), dropping?: Promise<void>, lockHost?: boolean) {
+    async function check(host: string, pressed = NOT_PRESSED, baseline = read(SERVER_CHOICE_KEY), dropping?: Promise<unknown>, lockHost?: boolean) {
       const attempt = begin();
       checking = host;
       checkedFrom = baseline;
@@ -1281,8 +1322,14 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     };
     onLink = (opened) => {
       if(fixed) return;
+      const teagram = () => {
+        // Teagram's server's link: what was typed or is being checked for another server is over
+        view.username = view.host = '';
+        void own(saved || DEFAULT_SERVER_HOST, {pressed: true, baseline: initialChoice}).catch(reportUnchanged);
+      };
+      const unreadable = isChoiceUnreadable();
       // another server is saved, or which one is can't be read
-      if(saved && saved !== DEFAULT_SERVER_HOST || isChoiceUnreadable()) {
+      if(saved && saved !== DEFAULT_SERVER_HOST || unreadable) {
         // a change to another server that is under way is over: the link must not end up there
         if(checking && checking !== saved) {
           begin();
@@ -1293,12 +1340,15 @@ export function createServerCard(dependencies: ServerCardDependencies) {
           view.update(idle());
         }
         if(opened) cancelPressed();
-        linkPending = refuseLink(saved || DEFAULT_SERVER_HOST).catch(reportUnreadLink);
+        const at = controller;
+        linkPending = refuseLink(saved || DEFAULT_SERVER_HOST).then((stays) => {
+          if(!stays || unreadable || saved !== HOSTLESS_LINK_HOST || controller !== at) return;
+          dismissRefusedLine();
+          teagram();
+        }).catch(reportUnreadLink);
         return;
       }
-      // Teagram's server's link: what was typed or is being checked for another server is over
-      view.username = view.host = '';
-      void own(saved || DEFAULT_SERVER_HOST, {pressed: true, baseline: initialChoice}).catch(reportUnchanged);
+      teagram();
     };
 
     // A link for a third server is newer than the check under way, which stops, and says where to go.
@@ -1334,8 +1384,10 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     view.update(idle());
     dependencies.setServerSelectionPolicy();
     // A linked server's tab carries its app's own link in the address. With another server saved,
-    // startup leaves no link for Teagram's server behind, so one found here is newer
-    if(!fixed) readMissedLink(!!savedOtherServer() || isChoiceUnparseable() || isChoiceUnreadable() || missed);
+    // startup leaves no link for Teagram's server behind, so one found here is newer. With
+    // server.teagram.io saved it leaves one without a host, as with web.teagram.io
+    const other = savedOtherServer();
+    if(!fixed) readMissedLink(!!other && other !== HOSTLESS_LINK_HOST || isChoiceUnparseable() || isChoiceUnreadable() || missed);
     return {view, check, checkFixed, locked: () => locked(idle()), failDiscovery, show: () => view.show(options.delay)};
   }
 

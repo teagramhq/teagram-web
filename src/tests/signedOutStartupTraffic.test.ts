@@ -7,6 +7,7 @@ import AccountController from '@lib/accounts/accountController';
 import {Authorizer} from '@lib/mtproto/authorizer';
 import {isPrivateUsernameRateLimitError} from '@/pages/privateUsernameAuth';
 import sessionStorage from '@lib/sessionStorage';
+import DeferredIsUsingPasscode from '@lib/passcode/deferredIsUsingPasscode';
 
 vi.mock('@config/mtprotoTarget', async(importOriginal) => ({
   ...await importOriginal<typeof import('@config/mtprotoTarget')>(),
@@ -119,6 +120,8 @@ describe('a key exchange that failed', () => {
     vi.spyOn(manager as any, 'readAccountData').mockResolvedValue({});
     vi.spyOn(AccountController, 'get').mockResolvedValue({} as any);
     vi.spyOn(sessionStorage, 'get').mockResolvedValue(0 as any);
+    // an account write would otherwise open the database, which logs once this file is done
+    vi.spyOn(DeferredIsUsingPasscode, 'isUsingPasscode').mockResolvedValue(false);
     const ask = (method: string) => (manager.invokeApi as any)(method, {}, {ignoreErrors: true}).catch(() => {});
     return {manager, sendReqPQ, ask, log};
   }
