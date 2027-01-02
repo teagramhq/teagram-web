@@ -4,6 +4,7 @@ import {MOUNT_CLASS_TO} from '@config/debug';
 import {normalizeUrlProtocol} from '@lib/richTextProcessor/matchUrlProtocol';
 import matchTelegramUrlHost, {matchUrlHost, TELESCOPE_LINK_HOST} from '@lib/richTextProcessor/matchTelegramUrlHost';
 import {getStickerSetLinkPrefix, isPotentialStickerSetShareLink, resolveStickerSetShareLink} from '@helpers/stickerSetLink';
+import privatePostFragmentType from '@helpers/privatePostFragmentType';
 import {DEFAULT_SERVER_HOST} from '@config/serverHost';
 import {getRuntimeServerId} from '@config/serverContext';
 
@@ -77,7 +78,7 @@ export default function wrapUrl(url: string, safe?: boolean) {
     // * a private post's own link (type 3: `#~Q`, or `#~Y` naming a server) for the tab's server opens
     // * in the tab, in the account it shows: a new tab would show the first one
     matchUrlHost(parsedUrl, [DEFAULT_SERVER_HOST])?.subdomain === '' &&
-    (getRuntimeServerId() === 'default' ? /^#~Q[w-z0-9_-]/ : /^#~Y[w-z0-9_-]/).test(parsedUrl.hash)
+    privatePostFragmentType(parsedUrl.hash) === (getRuntimeServerId() === 'default' ? 'Q' : 'Y')
   ) {
     onclick = 'fragmentPost';
   } else if(

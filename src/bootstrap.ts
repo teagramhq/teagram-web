@@ -23,6 +23,7 @@ import type {ServerSelectionAction} from '@config/serverSelection';
 import type {MtprotoTarget} from '@config/mtprotoTarget';
 import {setActiveServerContext as setActiveContext} from '@config/activeServer';
 import pause from '@helpers/schedulers/pause';
+import privatePostFragmentType from '@helpers/privatePostFragmentType';
 // Its database is named as it loads. Loaded here, before a server is set, so that the page of any server
 // keeps its passcode record, language and notification keys in `tweb-common`
 import '@lib/commonStateStorage';
@@ -290,7 +291,7 @@ const noteOpenedLink = () => {
 // * a private post (type 3, no host) has 15 seconds from its opening, every wait of the start included: the
 // * app counts them from this time
 const linkClock = globalThis as {__TEAGRAM_LINK_ASKED_AT__?: number};
-const isPrivatePost = (fragment: string) => /^#~Q[w-z0-9_-]/.test(fragment);
+const isPrivatePost = (fragment: string) => privatePostFragmentType(fragment) === 'Q';
 // * the link the time is kept for: the passcode lock takes it out of the address and puts it back
 let timedPost: string;
 const timePrivatePost = () => {

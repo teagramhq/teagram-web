@@ -375,7 +375,7 @@ describe('open private post links', () => {
         expect(location.hash).toBe('');
       });
 
-      it('shares one loading between links opened at once, and asks again for a later one', async() => {
+      it('loads the list once a run, for links opened at once and later ones', async() => {
         click();
         click();
         await wait();
@@ -383,7 +383,36 @@ describe('open private post links', () => {
 
         click();
         await wait();
+        expect(requests('messages.getDialogs')).toBe(1);
+        expect(toasts()).toEqual(['LinkNotFound', 'LinkNotFound']);
+      });
+
+      it('keeps the loaded list when a later opening runs out of time', async() => {
+        click();
+        await wait();
+
+        server['channels.getChannels'] = cut;
+        click();
+        await wait(15_000);
+        server['channels.getChannels'] = fail('PEER_ID_INVALID');
+        click();
+        await wait();
+
+        expect(requests('messages.getDialogs')).toBe(1);
+        expect(toasts()).toEqual(['LinkNotFound', 'Error.AnError', 'LinkNotFound']);
+      });
+
+      it('loads the list again after a loading that failed', async() => {
+        server['messages.getDialogs'] = fail('TIMEOUT');
+        click();
+        await wait();
+
+        server['messages.getDialogs'] = answer(page([channel]));
+        click();
+        await wait();
+
         expect(requests('messages.getDialogs')).toBe(2);
+        expect(opened()).toHaveLength(1);
       });
 
       // a long list outlasts the limit: the next try asks anew, and the first list still counts

@@ -6,6 +6,7 @@ import type {AppManagers} from '@lib/managers';
 import rootScope from '@lib/rootScope';
 import namedPromises from '@helpers/namedPromises';
 import pause from '@helpers/schedulers/pause';
+import privatePostFragmentType from '@helpers/privatePostFragmentType';
 import mediaSizes from '@helpers/mediaSizes';
 import appNavigationController from '@components/appNavigationController';
 import {toastNew} from '@components/toast';
@@ -51,25 +52,27 @@ export function cancelPrivatePostLink() {
   cancelPending?.();
 }
 
-type Listing = {walk: Promise<unknown>, stale?: boolean};
+type Listing = {walk: Promise<unknown>, whole?: boolean, stale?: boolean};
 const listings: WeakMap<AccountSession, Listing> = new WeakMap();
 
-// * the server's list of the account's chats; links opened at once wait for the same one. After an
-// * opening ran out of time on it the next one asks anew, rather than wait out its retries, and
-// * takes whichever of the two is whole first
+// * the server's list of the account's chats, loaded once a run: links opened at once wait for the
+// * same one, and later ones take it as it is, since a channel joined after it comes with its updates.
+// * After an opening ran out of time on one still loading, the next asks anew, rather than wait out
+// * its retries, and takes whichever of the two is whole first
 function listServerChats(managers: AppManagers) {
   const session = getAccountSession();
   const last = listings.get(session);
-  if(last && !last.stale) return last.walk;
+  if(last && (last.whole || !last.stale)) return last.walk;
 
   const fresh: Promise<unknown> = managers.dialogsStorage.getServerChannelsMissingLocally(true);
   // * the first to succeed of the two, and a failure only when both fail
   const listing: Listing = {walk: last ? Promise.race([last.walk.catch(() => fresh), fresh.catch(() => last.walk)]) : fresh};
   listings.set(session, listing);
-  const forget = () => {
+  listing.walk.then(() => {
+    listing.whole = true;
+  }, () => {
     if(listings.get(session) === listing) listings.delete(session);
-  };
-  listing.walk.then(forget, forget);
+  });
   return listing.walk;
 }
 
@@ -393,7 +396,7 @@ export function retireFragment(fragment: string) {
 // For a click, where nobody else reports a failure.
 export function openPrivatePostLink(link: InternalLink.InternalLinkPrivatePost) {
   // * a private post's link still in the address gives way to this one: a reload would open it again
-  if(/^#~[QY][w-z0-9_-]/.test(location.hash)) retireFragment(location.hash);
+  if(privatePostFragmentType(location.hash)) retireFragment(location.hash);
   return openPrivatePostLinkOrThrow(link).catch((error) => {
     if(error === CANCELLED) return;
     log.error('opening a private post link failed', error);

@@ -1,3 +1,5 @@
+import privatePostFragmentType from '@helpers/privatePostFragmentType';
+
 // Keep startup callers away from the v1 dependency map until a link needs it.
 const load = () => import('@helpers/loadFragmentLinksImpl');
 
@@ -18,7 +20,7 @@ export function loadFragmentLinks(fragment?: string, isDefaultServer?: boolean) 
 // * what a signed-in start waits for. A private post's code has the link's own 15 seconds, which the chat manager
 // * counts, so the start does not wait for it
 export const loadStartupFragmentLinks = (fragment: string, isDefaultServer: boolean) =>
-  /^#~Q[w-z0-9_-]/.test(fragment) ? undefined : loadFragmentLinks(fragment, isDefaultServer);
+  privatePostFragmentType(fragment) === 'Q' ? undefined : loadFragmentLinks(fragment, isDefaultServer);
 
 export const handleFragmentLinkLoad = <T>(
   request: Promise<T>,

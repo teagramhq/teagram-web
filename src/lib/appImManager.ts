@@ -9,6 +9,7 @@ import appSidebarLeft from '@components/sidebarLeft';
 import {LEFT_COLUMN_ACTIVE_CLASSNAME, RIGHT_COLUMN_ACTIVE_CLASSNAME, APP_TABS} from '@lib/appColumns';
 import appSidebarRight from '@components/sidebarRight';
 import mediaSizes, {ScreenSize} from '@helpers/mediaSizes';
+import privatePostFragmentType from '@helpers/privatePostFragmentType';
 import {bindActiveWindowListener, getAppWindow, getOverlayRoot} from '@helpers/appWindow';
 import {logger, LogTypes} from '@lib/logger';
 import rootScope from '@lib/rootScope';
@@ -2013,7 +2014,7 @@ export class AppImManager extends EventListenerBase<{
     onNextLink.push(() => outdated = true);
     // * a private post (type 3, no host) in the address of a starting app has been timed since it was opened
     const runtime = globalThis as {__TEAGRAM_LINK_ASKED_AT__?: number};
-    const opened = address?.startsWith('#~Q') ? runtime.__TEAGRAM_LINK_ASKED_AT__ : undefined;
+    const opened = privatePostFragmentType(address) === 'Q' ? runtime.__TEAGRAM_LINK_ASKED_AT__ : undefined;
     if(address) delete runtime.__TEAGRAM_LINK_ASKED_AT__;
     // * the start has already said that this post is late: nothing more is to be said or opened
     if(opened < 0) return load.then(noop, noop);
@@ -2047,7 +2048,8 @@ export class AppImManager extends EventListenerBase<{
   // * a private post's code (type 3) has the link's own limits, the app's start included. One that
   // * names a server is routed at once while the app starts, as other links are
   private isTimedFragment(hash: string) {
-    return /^#~[QY][w-z0-9_-]/.test(hash) && (hash[2] === 'Q' || this.startupLink.phase === 'ready');
+    const type = privatePostFragmentType(hash);
+    return type === 'Q' || type === 'Y' && this.startupLink.phase === 'ready';
   }
 
   private loadFragmentRoute(hash: string, isDefaultServer: boolean, alreadyCaptured = false, routeId?: number) {
