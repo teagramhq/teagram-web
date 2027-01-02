@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import privatePostFragmentType from '@helpers/privatePostFragmentType';
+import {privatePostFragmentType} from '@config/serverHost';
 
 describe('the type of a private post\'s fragment', () => {
   it.each([

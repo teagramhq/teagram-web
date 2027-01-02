@@ -20,6 +20,13 @@ export function opensHostlessInvite(inviteHost: string, connectedHost: string) {
   return !inviteHost && connectedHost === HOSTLESS_LINK_HOST;
 }
 
+// * a private post's link (type 3): `#~Q`, or `#~Y` when it names a server
+const PRIVATE_POST = /^#~([QY])[w-z0-9_-]/;
+
+export function privatePostFragmentType(fragment: string) {
+  return PRIVATE_POST.exec(fragment)?.[1] as 'Q' | 'Y';
+}
+
 export const CROSS_SERVER_PROFILE_CONTEXT_KEY = 'teagram.cross-server-profile-context.v1';
 export const CROSS_SERVER_PROFILE_QUERY_PARAM = '__tg_cross_server_profile';
 export const PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_KEY = 'teagram.private-invite-account-profile.v1';

@@ -1,4 +1,4 @@
-import privatePostFragmentType from '@helpers/privatePostFragmentType';
+import {privatePostFragmentType} from '@config/serverHost';
 
 // Keep startup callers away from the v1 dependency map until a link needs it.
 const load = () => import('@helpers/loadFragmentLinksImpl');

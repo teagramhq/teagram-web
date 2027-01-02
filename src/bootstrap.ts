@@ -1,6 +1,6 @@
 import './serverPicker.scss';
 import {fetchTeagramDeploymentConfig} from '@config/deploymentConfig';
-import {HOSTLESS_LINK_HOST, hasCrossServerProfileContext, hasPrivateUsernameInviteAccountProfileContext} from '@config/serverHost';
+import {HOSTLESS_LINK_HOST, hasCrossServerProfileContext, hasPrivateUsernameInviteAccountProfileContext, privatePostFragmentType} from '@config/serverHost';
 import {
   ACTIVE_SERVER_ID_KEY,
   DEFAULT_SERVER_HOST,
@@ -23,7 +23,6 @@ import type {ServerSelectionAction} from '@config/serverSelection';
 import type {MtprotoTarget} from '@config/mtprotoTarget';
 import {setActiveServerContext as setActiveContext} from '@config/activeServer';
 import pause from '@helpers/schedulers/pause';
-import privatePostFragmentType from '@helpers/privatePostFragmentType';
 // Its database is named as it loads. Loaded here, before a server is set, so that the page of any server
 // keeps its passcode record, language and notification keys in `tweb-common`
 import '@lib/commonStateStorage';

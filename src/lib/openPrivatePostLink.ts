@@ -6,7 +6,7 @@ import type {AppManagers} from '@lib/managers';
 import rootScope from '@lib/rootScope';
 import namedPromises from '@helpers/namedPromises';
 import pause from '@helpers/schedulers/pause';
-import privatePostFragmentType from '@helpers/privatePostFragmentType';
+import {privatePostFragmentType} from '@config/serverHost';
 import mediaSizes from '@helpers/mediaSizes';
 import appNavigationController from '@components/appNavigationController';
 import {toastNew} from '@components/toast';

@@ -15,7 +15,8 @@ const handoffMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@config/deploymentConfig', () => ({fetchTeagramDeploymentConfig: handoffMocks.fetchConfig}));
-vi.mock('@config/serverHost', () => ({
+vi.mock('@config/serverHost', async(importOriginal) => ({
+  privatePostFragmentType: (await importOriginal<typeof import('@config/serverHost')>()).privatePostFragmentType,
   CROSS_SERVER_PROFILE_CONTEXT_KEY: 'cross-server-profile',
   DEFAULT_SERVER_HOST: 'web.teagram.io',
   PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_CONTEXT_KEY: 'private-invite-account-profile-context',
