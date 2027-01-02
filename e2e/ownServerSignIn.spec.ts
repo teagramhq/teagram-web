@@ -10,6 +10,9 @@ import {createObfuscatedReader, isKeyExchangeStart} from './obfuscatedSocket';
 
 const APP = 'https://web.teagram.io';
 const OTHER_HOST = 'second-server.example.test';
+// none of them is `server.teagram.io`, however close
+const LOOKALIKES = ['server.teagram.io:443', 'server.teagram.io.example.org', 'notserver.teagram.io'];
+const hostnameOf = (server: string) => new URL(`https://${server}`).hostname;
 const INVITE_SECRET = 'b'.repeat(64);
 const USERNAME = 'Alice_123';
 
@@ -81,7 +84,7 @@ async function openWeb(page: Page, testInfo: TestInfo, options: MockOptions = {}
       } else {
         await route.fulfill({response});
       }
-    } else if(url.pathname === '/.well-known/teagramd/client' && (url.hostname === 'server.teagram.io' || url.hostname === OTHER_HOST)) {
+    } else if(url.pathname === '/.well-known/teagramd/client' && ['server.teagram.io', OTHER_HOST, ...LOOKALIKES.map(hostnameOf)].includes(url.hostname)) {
       if(options.discoveryDelay) await new Promise((done) => setTimeout(done, options.discoveryDelay));
       const own = url.hostname === 'server.teagram.io';
       if(own && options.ownUnreachable) {
@@ -786,7 +789,7 @@ test('a chat link for a third server, opened on the way back to Teagram\'s, keep
   await expect(serverField(page)).toHaveValue('gone.example.test');
 });
 
-for(const saved of [OTHER_HOST, 'server.teagram.io']) {
+for(const saved of [OTHER_HOST, ...LOOKALIKES, 'server.teagram.io']) {
   for(const [kind, code] of [['without a host', INVITE_CODE], ['naming web.teagram.io', hostedInvite('web.teagram.io')]]) {
     // server.teagram.io takes one without a host, see below
     if(saved === 'server.teagram.io' && code === INVITE_CODE) continue;
@@ -794,10 +797,12 @@ for(const saved of [OTHER_HOST, 'server.teagram.io']) {
       const seen = await openWeb(page, testInfo, {hash: `#~${code}`, api: {registrationMode: 'invite'}, storage: {
         'teagram.server-choice.v1': saved
       }});
-      if(saved === OTHER_HOST) {
+      if(saved !== 'server.teagram.io') {
         await page.getByRole('dialog', {name: 'Confirm this server'}).getByRole('button', {name: 'Confirm'}).click();
       }
       await appTookOver(page);
+      // it talks to that server, so what it never sends there means something
+      await expect.poll(() => seen.sockets, {timeout: 30_000}).toContain(hostnameOf(saved));
 
       await expect(card(page).getByRole('status').filter({hasText: /This link/})).toBeVisible();
       // the app's handlers for links load on demand
