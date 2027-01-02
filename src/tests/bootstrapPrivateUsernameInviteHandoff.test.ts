@@ -589,6 +589,45 @@ describe('bootstrap private username invite account handoff', () => {
     }
   });
 
+  it.each([
+    ['still waiting', 5_000],
+    ['already told of as late', 15_000]
+  ])('drops the time of a private post link %s when another link takes its place', async(_, waited) => {
+    let configure: (config: undefined) => void;
+    vi.useFakeTimers();
+    vi.doMock('../index', () => ({}));
+    handoffMocks.fetchConfig.mockImplementation(() => new Promise((resolve) => configure = resolve));
+    localStorage.setItem('number_of_accounts', '1');
+    history.replaceState(history.state, '', '/#~QwEqAg');
+    const clock = globalThis as {__TEAGRAM_LINK_ASKED_AT__?: number};
+    const open = (fragment: string) => {
+      history.replaceState(history.state, '', '/' + fragment);
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    };
+
+    try {
+      const {startBootstrap} = await import('@/bootstrap');
+      let started = false;
+      void startBootstrap().then(() => started = true);
+      await vi.advanceTimersByTimeAsync(waited);
+
+      // * a link that names a server, which the start does not time
+      open('#~YwEqAg');
+      expect(clock.__TEAGRAM_LINK_ASKED_AT__).toBeUndefined();
+
+      // * the first link again is a new opening
+      open('#~QwEqAg');
+      expect(clock.__TEAGRAM_LINK_ASKED_AT__).toBe(Date.now());
+
+      configure(undefined);
+      await vi.waitFor(() => expect(started).toBe(true), {timeout: 30_000});
+    } finally {
+      delete clock.__TEAGRAM_LINK_ASKED_AT__;
+      document.querySelectorAll('.toasts-container').forEach((toasts) => toasts.remove());
+      vi.useRealTimers();
+    }
+  });
+
   // * a post link without a host routes nowhere else, so the router for those that do is not asked for
   it.each([
     ['stalls', () => new Promise<never>(() => {})],

@@ -296,8 +296,14 @@ let timedPost: string;
 const timePrivatePost = () => {
   const {hash} = location;
   const askedAt = linkClock.__TEAGRAM_LINK_ASKED_AT__;
+  if(!isPrivatePost(hash)) {
+    // * another link takes the timed one's place, and its time goes with it. The passcode lock leaves none
+    if(hash && askedAt) delete linkClock.__TEAGRAM_LINK_ASKED_AT__;
+    return;
+  }
+
   // * 0: a sign-in card has been up, and the app times what waits behind it
-  if(!isPrivatePost(hash) || askedAt === 0 || askedAt && hash === timedPost) return;
+  if(askedAt === 0 || askedAt && hash === timedPost) return;
   timedPost = hash;
   const now = linkClock.__TEAGRAM_LINK_ASKED_AT__ = Date.now();
   setTimeout(tellLatePost, 15000, hash, now);

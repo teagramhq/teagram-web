@@ -463,6 +463,26 @@ describe('a private post link whose code is still loading', () => {
       expect((globalThis as any).__TEAGRAM_LINK_ASKED_AT__).toBeUndefined();
     });
 
+    // * the time is a private post's: a link that names a server takes none of it over
+    it.each([
+      ['a time', () => Date.now() - 20_000],
+      ['a time already told of', () => -1]
+    ])('gives a link that names a server its own 15 seconds, not %s left behind', async(_, left) => {
+      (globalThis as any).__TEAGRAM_LINK_ASKED_AT__ = left();
+      const askedAt = Date.now();
+      let told: number;
+      open.mockImplementation(() => told = manager.linkAskedAt);
+      start();
+      ask(encodeFragmentLink({type: 3, host: 'chat.example', channelId: BigInt(42), messageId: BigInt(3)}));
+      load.resolve(code);
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(told).toBe(askedAt);
+      expect(mocks.toastNew).not.toHaveBeenCalled();
+      expect((globalThis as any).__TEAGRAM_LINK_ASKED_AT__).toBeUndefined();
+    });
+
     it('speaks for the newer of two links alone', async() => {
       ask();
       await vi.advanceTimersByTimeAsync(5_000);

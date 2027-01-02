@@ -2011,12 +2011,12 @@ export class AppImManager extends EventListenerBase<{
     // * a newer link takes this one's place, one that changes no chat too
     let outdated: boolean;
     onNextLink.push(() => outdated = true);
-    // * a link in the address of a starting app has been timed since it was opened
+    // * a private post (type 3, no host) in the address of a starting app has been timed since it was opened
     const runtime = globalThis as {__TEAGRAM_LINK_ASKED_AT__?: number};
-    const opened = address && runtime.__TEAGRAM_LINK_ASKED_AT__;
+    const opened = address?.startsWith('#~Q') ? runtime.__TEAGRAM_LINK_ASKED_AT__ : undefined;
     if(address) delete runtime.__TEAGRAM_LINK_ASKED_AT__;
     // * the start has already said that this post is late: nothing more is to be said or opened
-    if(opened < 0 && address.startsWith('#~Q')) return load.then(noop, noop);
+    if(opened < 0) return load.then(noop, noop);
     // * an earlier load of the same link hands its time on
     const askedAt = this.linkAskedAt || opened || Date.now();
     const left = () => outdated || isSessionLeaving(session) || this.chat !== chat || change() !== was;
