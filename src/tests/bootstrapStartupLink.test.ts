@@ -326,6 +326,37 @@ describe('a link opened while the server card loads, with another server saved',
     expect(sessionStorage.getItem(REFUSED)).toBeNull();
   }, 60_000);
 
+  const MESSAGE = encodeFragmentLink({type: 2, username: 'alice', messageId: BigInt(2)});
+  it.each([
+    ['a message link', 'the sign-in card', MESSAGE],
+    ['an invite', 'the sign-in card', inviteLink()],
+    ['a message link', 'the server field', MESSAGE],
+    ['an invite', 'the server field', inviteLink()]
+  ])('takes the line about a refused link away for %s without a host opened while %s loads', async(_name, card, link) => {
+    localStorage.setItem(SERVER_CHOICE_KEY, 'server.teagram.io');
+    if(card === 'the server field') sessionStorage.setItem(SERVER_CHANGE_KEY, 'server.teagram.io');
+    let capture: typeof import('@helpers/capturePrivateUsernameInvite');
+    let refusedAtStartup: string;
+    mocks.whileCardLoads = () => {
+      refusedAtStartup = sessionStorage.getItem(REFUSED);
+      if(capture.capturePrivateUsernameInviteFragment(link)) return;
+      open(link);
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    };
+    mocks.resolveServerProfile.mockReturnValue(new Promise(() => {}));
+    open(chatLink('web.teagram.io'));
+
+    void start((_capture) => capture = _capture);
+
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled(), {timeout: 30_000});
+    expect(JSON.parse(refusedAtStartup)).toEqual({key: 'Teagram.Server.LinkUnopened', host: 'server.teagram.io'});
+    // the card shows after a moment
+    await vi.waitFor(() => expect(document.querySelector('[data-hand-over="next"]')).not.toBeNull(), {timeout: 5_000});
+    await vi.waitFor(() => expect(document.body.textContent).not.toContain(UNOPENED_LINE[1]), {timeout: 5_000});
+    expect(sessionStorage.getItem(REFUSED)).toBeNull();
+    expect(link === MESSAGE ? location.hash : capture.getCapturedPrivateUsernameInvite()).toBe(link);
+  }, 60_000);
+
   it.each([
     ['an invite', 'the card', INVITE],
     ['a chat link', 'the card', OLDER],

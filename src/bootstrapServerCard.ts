@@ -801,10 +801,11 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       }
       const at = controller;
       linkPending = refuseLink(host).then((stays) => {
-        // not when something newer has taken over, and one that waited since before is not a press
-        if(!stays || !opened || unreadable || host !== HOSTLESS_LINK_HOST || controller !== at) return;
+        // not when something newer has taken over
+        if(!stays || unreadable || host !== HOSTLESS_LINK_HOST || controller !== at) return;
         dismissRefusedLine();
-        take();
+        // one that waited since before is not a press
+        if(opened) take();
       }).catch(reportUnreadLink);
     };
 
@@ -1342,7 +1343,7 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         const at = controller;
         linkPending = refuseLink(saved || DEFAULT_SERVER_HOST).then((stays) => {
           if(!stays || unreadable || saved !== HOSTLESS_LINK_HOST || controller !== at) return;
-          if(opened) dismissRefusedLine();
+          dismissRefusedLine();
           teagram();
         }).catch(reportUnreadLink);
         return;
