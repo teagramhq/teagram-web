@@ -1,5 +1,6 @@
 import wrapUrl from '@lib/richTextProcessor/wrapUrl';
 import matchTelegramUrlHost from '@lib/richTextProcessor/matchTelegramUrlHost';
+import {linkAsked} from '@lib/internalLink';
 import cancelEvent from '@helpers/dom/cancelEvent';
 import parseUriParams from '@helpers/string/parseUriParams';
 
@@ -14,6 +15,7 @@ type InternalLinkAnchorType =
   | 'im'
   | 'resolve'
   | 'privatepost'
+  | 'fragmentPost'
   | 'voicechat'
   | 'call'
   | 'joinchat'
@@ -64,6 +66,8 @@ export default function addAnchorListener<
     if(!href) {
       return;
     }
+
+    linkAsked();
 
     let pathnameParams: any[];
     let uriParams: any;

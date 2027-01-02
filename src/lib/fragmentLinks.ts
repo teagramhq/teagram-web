@@ -2,10 +2,10 @@ import type {InviteSecret} from '@lib/fragmentLink';
 
 // Fragment links load after startup; invite signup stays on demand until a type-5 link arrives.
 export * from '@lib/fragmentLink';
-export {openFragmentHash, openFragmentHashFromNavigation, openFragmentLink, resumePendingFragment, routeFragmentHash} from '@lib/fragmentLinkOpen';
+export {openFragmentHash, openFragmentHashFromNavigation, openFragmentLink, openFragmentPostClick, resumePendingFragment, routeFragmentHash} from '@lib/fragmentLinkOpen';
 export {buildFragmentLinkURL, buildFragmentLinkURLOrReport} from '@lib/fragmentLinkBuild';
 export {createStickerSetShareLink} from '@lib/stickerSetShareLink';
-export {openChatInvitePopup} from '@lib/openChatInvitePopup';
+export {openBotAddToChatLink, openChatInvitePopup} from '@lib/openChatInvitePopup';
 export {openPrivatePostLink} from '@lib/openPrivatePostLink';
 
 type PrivateUsernameInviteFlow = typeof import('@/pages/privateUsernameInviteFlow');

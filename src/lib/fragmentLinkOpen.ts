@@ -1,6 +1,6 @@
 import {toastNew} from '@components/toast';
 import {logger} from '@lib/logger';
-import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
+import {INTERNAL_LINK_TYPE, type InternalLink} from '@lib/internalLink';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
 import appImManager from '@lib/appImManager';
 import rootScope from '@lib/rootScope';
@@ -10,11 +10,12 @@ import {DEFAULT_SERVER_HOST, opensHostlessInvite} from '@config/serverHost';
 import {getActiveServerHost} from '@config/serverContext';
 import appNavigationController from '@components/appNavigationController';
 import {toAppMessageId} from '@lib/privatePostLinkIds';
+import {CANCELLED, cancelPrivatePostLink, openPrivatePostLink, openPrivatePostLinkOrThrow, retireFragment} from '@lib/openPrivatePostLink';
+import {getRuntimeServerId} from '@config/serverContext';
 
 const log = logger('FragmentLinkOpen');
 type FragmentLinkRuntime = typeof globalThis & {
-  __TEAGRAM_ROUTE_CROSS_SERVER_FRAGMENT__?: (fragment: string) => Promise<boolean>,
-  __TEAGRAM_CLEAR_CROSS_SERVER_PROFILE_FRAGMENT__?: (fragment: string) => void
+  __TEAGRAM_ROUTE_CROSS_SERVER_FRAGMENT__?: (fragment: string) => Promise<boolean>
 };
 
 // Unlike `appImManager.openUsername`, an unexpected failure reaches the caller so the code stays in the URL for a retry.
@@ -32,6 +33,33 @@ async function openUsernameOrThrow(userName: string, lastMsgId?: number, wholeAl
   return appImManager.op({peer, lastMsgId, wholeAlbum});
 }
 
+const privatePost = (link: Extract<FragmentLink, {type: 3}>, single: boolean): InternalLink.InternalLinkPrivatePost => ({
+  _: INTERNAL_LINK_TYPE.PRIVATE_POST,
+  channel: link.channelId.toString(),
+  post: link.messageId.toString(),
+  single: single ? '' : undefined
+});
+
+// A click on a private post's own link: it opens here, in the account the tab shows, when it is for the tab's
+// server, and in a tab of its own otherwise.
+export function openFragmentPostClick(url: string) {
+  const {hash, searchParams} = new URL(url);
+  let link: FragmentLink;
+  try {
+    link = decodeFragmentLink(hash);
+  } catch(error) {
+    log.error('fragment route decoding failed', error);
+  }
+
+  if(link?.type !== 3 || (link.host ? link.host !== getActiveServerHost() : getRuntimeServerId() !== 'default')) {
+    // * the link host is this app's own: there is no lookalike to warn of
+    window.open(url, '_blank', 'noreferrer');
+    return;
+  }
+
+  return openPrivatePostLink(privatePost(link, searchParams.has('single')));
+}
+
 function processFragmentLink(link: FragmentLink, fragment: string) {
   const single = new URLSearchParams(location.search).has('single');
   switch(link.type) {
@@ -40,12 +68,7 @@ function processFragmentLink(link: FragmentLink, fragment: string) {
     case 2:
       return openUsernameOrThrow(link.username, toAppMessageId(link.messageId) as number, !single);
     case 3:
-      return internalLinkProcessor.processPrivatePostLink({
-        _: INTERNAL_LINK_TYPE.PRIVATE_POST,
-        channel: link.channelId.toString(),
-        post: link.messageId.toString(),
-        single: single ? '' : undefined
-      });
+      return openPrivatePostLinkOrThrow(privatePost(link, single));
     case 4:
       return internalLinkProcessor.processJoinChatLink({
         _: INTERNAL_LINK_TYPE.JOIN_CHAT,
@@ -77,6 +100,8 @@ function processFragmentLink(link: FragmentLink, fragment: string) {
 }
 
 export async function openFragmentLink(fragment: string, isDefaultServer: boolean) {
+  // * whatever this link is, it takes the place of a private post still on its way
+  cancelPrivatePostLink();
   if(!isDefaultServer) {
     let link: FragmentLink;
     try {
@@ -171,12 +196,10 @@ export async function openFragmentHash(fragment: string, isDefaultServer: boolea
   if(isPrivateUsernameV1InviteFragment(fragment)) takePrivateUsernameV1InviteFragment();
   try {
     await openFragmentLink(fragment, isDefaultServer);
-    if(location.hash === fragment) {
-      window.history.replaceState(window.history.state, '', `${location.pathname}${location.search}`);
-      appNavigationController.overrideHash('');
-      (globalThis as FragmentLinkRuntime).__TEAGRAM_CLEAR_CROSS_SERVER_PROFILE_FRAGMENT__?.(fragment);
-    }
+    if(location.hash === fragment) retireFragment(fragment);
   } catch(error) {
+    // * the address belongs to whatever took this link's place
+    if(error === CANCELLED) return;
     log.error('opening fragment link failed', error);
     if(isPrivateUsernameV1InviteFragment(fragment)) {
       if(!resolvePrivateUsernameV1InviteSecret(fragment)) {

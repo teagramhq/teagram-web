@@ -3,7 +3,7 @@ import {beforeEach, describe, expect, it, vi} from 'vitest';
 const mocks = vi.hoisted(() => ({
   resolveUsername: vi.fn(),
   op: vi.fn(),
-  processPrivatePostLink: vi.fn(),
+  openPrivatePostLink: vi.fn(),
   processJoinChatLink: vi.fn(),
   processStickerSetLink: vi.fn(),
   toastNew: vi.fn(),
@@ -17,10 +17,18 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@lib/appImManager', () => ({default: {op: mocks.op}}));
+vi.mock('@lib/openPrivatePostLink', () => ({
+  CANCELLED: new Error('cancelled'),
+  cancelPrivatePostLink: vi.fn(),
+  openPrivatePostLinkOrThrow: mocks.openPrivatePostLink,
+  retireFragment: (fragment: string) => {
+    history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+    mocks.clearCrossServerProfileFragment(fragment);
+  }
+}));
 vi.mock('@lib/rootScope', () => ({default: {get myId() { return mocks.myId; }, managers: {appUsersManager: {resolveUsername: mocks.resolveUsername}}}}));
 vi.mock('@lib/internalLinkProcessor', () => ({
   default: {
-    processPrivatePostLink: mocks.processPrivatePostLink,
     processJoinChatLink: mocks.processJoinChatLink,
     processStickerSetLink: mocks.processStickerSetLink
   }
@@ -48,7 +56,7 @@ describe('open v1 fragment links', () => {
   beforeEach(() => {
     mocks.resolveUsername.mockReset().mockResolvedValue({_: 'user', id: 1});
     mocks.op.mockReset().mockResolvedValue(undefined);
-    mocks.processPrivatePostLink.mockReset().mockResolvedValue(undefined);
+    mocks.openPrivatePostLink.mockReset().mockResolvedValue(undefined);
     mocks.processJoinChatLink.mockReset().mockResolvedValue(undefined);
     mocks.processStickerSetLink.mockReset().mockResolvedValue(undefined);
     mocks.routeCrossServerFragment.mockReset().mockResolvedValue(false);
@@ -225,7 +233,7 @@ describe('open v1 fragment links', () => {
 
     await openFragmentLink(fragment, true);
 
-    expect(mocks.processPrivatePostLink).toHaveBeenCalledWith({
+    expect(mocks.openPrivatePostLink).toHaveBeenCalledWith({
       _: INTERNAL_LINK_TYPE.PRIVATE_POST,
       channel: channelId.toString(),
       post: messageId.toString()
@@ -240,7 +248,7 @@ describe('open v1 fragment links', () => {
 
     await openFragmentLink(fragment, true);
 
-    expect(mocks.processPrivatePostLink).toHaveBeenCalledWith({
+    expect(mocks.openPrivatePostLink).toHaveBeenCalledWith({
       _: INTERNAL_LINK_TYPE.PRIVATE_POST,
       channel: channelId.toString(),
       post: messageId.toString(),

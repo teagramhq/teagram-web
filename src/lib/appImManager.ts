@@ -114,10 +114,11 @@ import liteMode, {LiteModeKey} from '@helpers/liteMode';
 import LottiePlayer from '@lib/lottie/lottiePlayer';
 import internalLinkProcessor from '@lib/internalLinkProcessor';
 import {getRuntimeServerId} from '@config/serverContext';
-import {hasCrossServerProfileContext} from '@config/serverHost';
+import {hasCrossServerProfileContext, privatePostFragmentType} from '@config/serverHost';
 import {handleFragmentLinkLoad, loadFragmentLinks} from '@helpers/loadFragmentLinks';
+import deferredPromise from '@helpers/cancellablePromise';
 import {isPrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
-import {INTERNAL_LINK_TYPE} from '@lib/internalLink';
+import {INTERNAL_LINK_TYPE, linkAsked, onNextLink} from '@lib/internalLink';
 import {createStoriesViewerWithPeer} from '@components/stories/viewer';
 import type {CustomEmojiRendererElement} from '@lib/customEmoji/renderer';
 import type {ChatInviteJoinWebView} from '@appManagers/appChatsManager';
@@ -228,6 +229,12 @@ export type ChatSetPeerOptions = {
   fromTemporaryThread?: boolean,
   /** Notification delivery waits for the chat to render before acknowledging the click. */
   waitForRender?: boolean,
+  /** the caller reports a failed opening itself, so the chat shows no toast of its own for it */
+  quiet?: boolean,
+  /** the history that opens the chat is read anew, see `RequestHistoryOptions.fresh` */
+  fresh?: boolean,
+  /** whether the caller has given the opening up meanwhile: nothing opens then. Told where it would open */
+  dropped?: (to: {peerId: PeerId, threadId?: number}) => boolean,
   messages?: MyMessage[]
 } & Partial<ChatSearchKeys>;
 
@@ -332,7 +339,8 @@ export class AppImManager extends EventListenerBase<{
   public setPeerPromise: Promise<void> = null;
 
   private startupLink: FragmentRouteHost = {phase: 'starting', sequence: 0};
-  private tabId: APP_TABS;
+  private startupReady = deferredPromise<void>();
+  public tabId: APP_TABS;
 
   public chats: Chat[] = [];
   private prevTab: HTMLElement;
@@ -1968,13 +1976,84 @@ export class AppImManager extends EventListenerBase<{
     }
   };
 
-  private reportFragmentLinkLoadFailure = (error: unknown, fragment = '') => {
+  private reportFragmentLinkLoadFailure = (error: unknown, fragment = '', silent?: boolean) => {
     this.log.error('fragment route loading failed', error);
-    toastNew({langPackKey: isPrivateUsernameV1InviteFragment(fragment) ? 'Teagram.Invite.Retry' : 'Error.AnError'});
+    if(!silent) toastNew({langPackKey: isPrivateUsernameV1InviteFragment(fragment) ? 'Teagram.Invite.Retry' : 'Error.AnError'});
   };
 
+  /** when the link being opened was asked for, if its code had to be loaded first */
+  public linkAskedAt: number;
+
+  /** the closing of a chat that a given-up link left behind: the app's own move, not the user's */
+  public linkCleanup: {
+    done?: Promise<unknown>,
+    // * the chats the closing can leave on screen: the one it closes and the one it goes back to
+    peers: PeerId[],
+    // * the address a newer link came in by, which is not the closing's to take
+    address?: string
+  };
+
+  /**
+   * Opens a link once its code is there. The link's account, place and 15 seconds are taken here, so that
+   * code which arrives late, or not at all, does and says nothing the link no longer may. `address` is
+   * the link's own, when it came from the address bar.
+   */
+  public openWhenLoaded<T>(load: Promise<T>, open: (loaded: T) => unknown, address?: string) {
+    const session = getAccountSession();
+    let chat: Chat, was: number;
+    // * the first chat builds its parts when the app is idle, which changes no peer
+    const change = () => chat.bubbles?.peerChangeId || 0;
+    const mark = () => {
+      chat = this.chat;
+      was = change();
+    };
+    mark();
+    // * a newer link takes this one's place, one that changes no chat too
+    let outdated: boolean;
+    onNextLink.push(() => outdated = true);
+    // * a private post (type 3, no host) in the address of a starting app has been timed since it was opened
+    const runtime = globalThis as {__TEAGRAM_LINK_ASKED_AT__?: number};
+    const opened = privatePostFragmentType(address) === 'Q' ? runtime.__TEAGRAM_LINK_ASKED_AT__ : undefined;
+    if(address) delete runtime.__TEAGRAM_LINK_ASKED_AT__;
+    // * the start has already said that this post is late: nothing more is to be said or opened
+    if(opened < 0) return load.then(noop, noop);
+    // * an earlier load of the same link hands its time on
+    const askedAt = this.linkAskedAt || opened || Date.now();
+    const left = () => outdated || isSessionLeaving(session) || this.chat !== chat || change() !== was;
+    // * the closing under way moves the app and takes the address: the link waits for it, and starts from there
+    const cleanup = this.linkCleanup;
+    const ready = cleanup ? Promise.all([load, cleanup.done.then(() => {
+      // * a chat chosen meanwhile is the user's own move
+      if(this.chat.peerId && !cleanup.peers.includes(this.chat.peerId)) outdated = true;
+      mark();
+      if(address && !outdated && !isSessionLeaving(session)) appNavigationController.overrideHash(address);
+    })]).then(([loaded]) => loaded) : load;
+    const expire = (): never => {
+      throw new Error('link code timeout (15 s)');
+    };
+    // * whichever comes first: the code, or the end of the link's time
+    return Promise.race([ready, pause(askedAt + 15000 - Date.now()).then(expire)]).then((loaded) => {
+      if(left()) return;
+      // * the start can have used the time up, with the code already there
+      if(Date.now() >= askedAt + 15000) expire();
+      // * read by `open` before it first waits
+      this.linkAskedAt = askedAt;
+      const opening = open(loaded);
+      this.linkAskedAt = undefined;
+      return opening;
+    }).catch((error: unknown) => this.reportFragmentLinkLoadFailure(error, '', left()));
+  }
+
+  // * a private post's code (type 3) has the link's own limits, the app's start included. One that
+  // * names a server is routed at once while the app starts, as other links are
+  private isTimedFragment(hash: string) {
+    const type = privatePostFragmentType(hash);
+    return type === 'Q' || type === 'Y' && this.startupLink.phase === 'ready';
+  }
+
   private loadFragmentRoute(hash: string, isDefaultServer: boolean, alreadyCaptured = false, routeId?: number) {
-    void handleFragmentLinkLoad(loadFragmentLinks(hash, isDefaultServer), (fragmentLinks) => {
+    const load = loadFragmentLinks(hash, isDefaultServer);
+    const route = (fragmentLinks: Awaited<typeof load>) => {
       if(fragmentLinks) return fragmentLinks.routeFragmentHash(
         this.startupLink,
         hash,
@@ -1987,20 +2066,24 @@ export class AppImManager extends EventListenerBase<{
         history.replaceState(history.state, '', `${location.pathname}${location.search}`);
         appNavigationController.overrideHash('');
       }
-    }, (error) => this.reportFragmentLinkLoadFailure(error, hash));
+    };
+
+    if(this.isTimedFragment(hash)) void this.openWhenLoaded(Promise.all([load, this.startupReady]).then(([links]) => links), route, hash);
+    else void handleFragmentLinkLoad(load, route, (error) => this.reportFragmentLinkLoadFailure(error, hash));
   }
 
   // A tab opened for a linked server holds its first link until that server's sign-in is ready.
-  private async routeCrossServerProfileFragment(hash: string, routeId: number) {
-    try {
-      const {isCrossServerProfileFragmentAllowed, isCrossServerProfileFragmentPending} = await import('@lib/crossServerFragment');
+  private routeCrossServerProfileFragment(hash: string, routeId: number) {
+    const load = import('@lib/crossServerFragment');
+    const route = ({isCrossServerProfileFragmentAllowed, isCrossServerProfileFragmentPending}: Awaited<typeof load>) => {
       if(this.startupLink.routeId !== routeId) return;
       const allowed = isCrossServerProfileFragmentAllowed(hash);
       if(isCrossServerProfileFragmentPending(hash) && !allowed) return;
       this.loadFragmentRoute(hash, getRuntimeServerId() === 'default' || allowed, false, routeId);
-    } catch(error) {
-      this.reportFragmentLinkLoadFailure(error, hash);
-    }
+    };
+
+    if(this.isTimedFragment(hash)) void this.openWhenLoaded(load, route, hash);
+    else void load.then(route).catch((error: unknown) => this.reportFragmentLinkLoadFailure(error, hash));
   }
 
   private onHashChangeUnsafe = (saveState?: boolean, capturedHash?: string) => {
@@ -2011,9 +2094,10 @@ export class AppImManager extends EventListenerBase<{
     startup.pending = undefined;
 
     if(routeId !== undefined) {
+      linkAsked();
       // The decoder, router and opener are a separate chunk: they stay off the startup path until a fragment link arrives.
       if(hasCrossServerProfileContext()) {
-        void this.routeCrossServerProfileFragment(hash, routeId);
+        this.routeCrossServerProfileFragment(hash, routeId);
         return;
       }
       this.loadFragmentRoute(hash, getRuntimeServerId() === 'default', capturedHash !== undefined, routeId);
@@ -2056,6 +2140,9 @@ export class AppImManager extends EventListenerBase<{
         if(!Object.keys(params).length) {
           break;
         }
+
+        // * takes the place of a link still on its way
+        linkAsked();
 
         const p: string = params.p;
         const postId = params.post !== undefined ? +params.post : undefined;
@@ -2133,6 +2220,7 @@ export class AppImManager extends EventListenerBase<{
 
   public onFragmentLinksStartupReady() {
     this.startupLink.phase = 'ready';
+    this.startupReady.resolve();
     this.resumeFragmentLink();
   }
 
@@ -2235,7 +2323,7 @@ export class AppImManager extends EventListenerBase<{
     // handle t.me/username/thread or t.me/username/messageId
     if(lastMsgId && !threadId) {
       if(isForum) {
-        const message = await managers.appMessagesManager.reloadMessage(peerId, lastMsgId);
+        const message = await managers.appMessagesManager.reloadMessage(peerId, lastMsgId, false, options.fresh);
         if(message) {
           threadId = options.threadId = getMessageThreadId(message, {isForum});
         } else {
@@ -2243,7 +2331,7 @@ export class AppImManager extends EventListenerBase<{
           lastMsgId = options.lastMsgId = undefined;
         }
       } else if(isBotforum) {
-        const topic = await managers.dialogsStorage.getForumTopicById(peerId, lastMsgId);
+        const topic = await managers.dialogsStorage.getForumTopicById(peerId, lastMsgId, options.fresh);
         if(topic) {
           threadId = options.threadId = lastMsgId;
           lastMsgId = options.lastMsgId = undefined;
@@ -2300,14 +2388,14 @@ export class AppImManager extends EventListenerBase<{
     peerId: PeerId,
     lastMsgId: number,
     threadId: number
-  } & Pick<ChatSetPeerOptions, 'stack' | 'wholeAlbum'>) {
+  } & Pick<ChatSetPeerOptions, 'stack' | 'wholeAlbum' | 'fresh'>) {
     const managers = bindManagersToSession(this.managers);
     if(await managers.appChatsManager.isForum(options.peerId.toChatId()) || await managers.appPeersManager.isBotforum(options.peerId)) {
-      await managers.dialogsStorage.getForumTopicOrReload(options.peerId, options.threadId);
+      await managers.dialogsStorage.getForumTopicOrReload(options.peerId, options.threadId, options.fresh);
       return this.setInnerPeer(options);
     }
 
-    return managers.appMessagesManager.reloadMessage(options.peerId, options.threadId).then(async(message) => {
+    return managers.appMessagesManager.reloadMessage(options.peerId, options.threadId, false, options.fresh).then(async(message) => {
       if(!message) {
         options.lastMsgId = undefined;
       }
@@ -3380,6 +3468,9 @@ export class AppImManager extends EventListenerBase<{
   };
 
   private overrideHash(peerId?: PeerId) {
+    const cleanup = this.linkCleanup;
+    if(cleanup?.address && location.hash === cleanup.address && (!peerId || cleanup.peers.includes(peerId))) return;
+
     let str: string;
     if(peerId) {
       const username = untrack(() => getPeerActiveUsernames(usePeer(peerId))[0]);
@@ -3733,7 +3824,8 @@ export class AppImManager extends EventListenerBase<{
       const result = await chat.setPeer(options as any as Parameters<Chat['setPeer']>[0]);
 
       if(peerId) {
-        const current = () => !isSessionLeaving(session) && this.chat === chat;
+        // * a link given up leaves the only chat of a narrow screen in place, behind the chat list
+        const current = () => !isSessionLeaving(session) && this.chat === chat && !options.dropped?.(options as typeof options & {peerId: PeerId});
         // A cold chat can show its loading UI immediately. Delivery still waits for the render.
         const visible = Promise.all([result?.cached && result.promise, this.appChatBackground.getReadyPromise()]).then(async() => {
           await pause(0);
@@ -3764,7 +3856,7 @@ export class AppImManager extends EventListenerBase<{
 
     const session = getAccountSession();
     peerId = options.peerId = await this.getPeerMigratedTo(peerId) || peerId;
-    if(isSessionLeaving(session)) return;
+    if(isSessionLeaving(session) || options.dropped?.(options)) return;
 
     if(!options.type) {
       if(options.threadId) {

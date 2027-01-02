@@ -5,7 +5,7 @@
  * https://github.com/zhukov/webogram/blob/master/LICENSE
  */
 
-import type {Chat, Dialog as MTDialog, ForumTopic as MTForumTopic, DialogPeer, Message, MessagesForumTopics, MessagesPeerDialogs, Update, Peer, MessagesMessages, MessagesSavedDialogs} from '@layer';
+import type {Chat, Dialog as MTDialog, ForumTopic as MTForumTopic, DialogPeer, Message, MessagesForumTopics, MessagesDialogs, MessagesPeerDialogs, Update, Peer, MessagesMessages, MessagesSavedDialogs} from '@layer';
 import type {AppMessagesManager, Dialog, ForumTopic, MyMessage, SavedDialog} from '@appManagers/appMessagesManager';
 import type {AccountDatabase} from '@config/databases/state';
 import tsNow from '@helpers/tsNow';
@@ -2338,7 +2338,10 @@ export default class DialogsStorage extends AppManager {
     this.cachedListReconciled = false;
   }
 
-  private async getServerChannelsMissingLocally() {
+  // * walks the server's whole list and saves every chat in it, whatever was saved as loaded on an
+  // * earlier run; a private post link calls it for a channel the client does not hold. `fresh` sends
+  // * its pages anew, rather than join ones that may be waiting out their retries
+  public async getServerChannelsMissingLocally(fresh?: boolean) {
     const trace = import.meta.env.VITE_PERF_TRACE === '1' || import.meta.env.VITE_PERF_RECONCILE_TRACE === '1' ?
       'cachedChannelDialogsReconcile' as const :
       undefined;
@@ -2384,30 +2387,32 @@ export default class DialogsStorage extends AppManager {
       }
     };
     let offsetDate = 0, offsetId = 0, offsetPeerId: PeerId;
+    // * the first page's: the server counts the channels, which are all on it, there alone
+    let count: number;
     let walkFailed = false;
     try {
       for(;;) {
         if(finishTrace) performancePhaseTrace.setPageRequested(traceId!, performance.timeOrigin + performance.now());
-        const result = await this.apiManager.invokeApiSingleProcess({
-          method: 'messages.getDialogs',
-          params: {
-            folder_id: FOLDER_ID_ALL,
-            offset_date: offsetDate,
-            offset_id: offsetId,
-            offset_peer: offsetPeerId ? this.appPeersManager.getInputPeerById(offsetPeerId) : {_: 'inputPeerEmpty'},
-            limit,
-            hash: '0'
-          },
-          processResult: (result) => {
-            if(result._ !== 'messages.dialogsNotModified') {
-              this.rootScope.collectBroadcastEvents(events, () => this.appPeersManager.saveApiPeers(
-                result, trace, mirrorBatch, {skipEmptyChannelDialogReconciliation: true}
-              ));
-            }
-
-            return result;
+        const params = {
+          folder_id: FOLDER_ID_ALL,
+          offset_date: offsetDate,
+          offset_id: offsetId,
+          offset_peer: offsetPeerId ? this.appPeersManager.getInputPeerById(offsetPeerId) : {_: 'inputPeerEmpty' as const},
+          limit,
+          hash: '0'
+        };
+        const processResult = (result: MessagesDialogs) => {
+          if(result._ !== 'messages.dialogsNotModified') {
+            this.rootScope.collectBroadcastEvents(events, () => this.appPeersManager.saveApiPeers(
+              result, trace, mirrorBatch, {skipEmptyChannelDialogReconciliation: true}
+            ));
           }
-        });
+
+          return result;
+        };
+        const result = await (fresh ?
+          this.apiManager.invokeApi('messages.getDialogs', params).then(processResult) :
+          this.apiManager.invokeApiSingleProcess({method: 'messages.getDialogs', params, processResult}));
         if(finishTrace) performancePhaseTrace.setPageCount(traceId!, ++pageCount, performance.timeOrigin + performance.now());
         await flushPage();
 
@@ -2438,7 +2443,7 @@ export default class DialogsStorage extends AppManager {
         if(
           result._ !== 'messages.dialogsSlice' ||
           !hasNewPeer ||
-          seenPeerIds.size >= result.count
+          seenPeerIds.size >= (count ??= result.count)
         ) {
           return missingPeerIds;
         }
@@ -2644,7 +2649,8 @@ export default class DialogsStorage extends AppManager {
     return this.forumTopics.get(peerId);
   }
 
-  public getForumTopicById(peerId: PeerId, topicId?: number): Promise<ForumTopic> {
+  // * `fresh` does not wait behind the lookup under way, which may be waiting out its retries
+  public getForumTopicById(peerId: PeerId, topicId?: number, fresh?: boolean): Promise<ForumTopic> {
     if(!this.appPeersManager.isForum(peerId) && !this.appPeersManager.isBotforum(peerId)) {
       return Promise.reject(makeError('CHANNEL_FORUM_MISSING'));
     }
@@ -2653,7 +2659,7 @@ export default class DialogsStorage extends AppManager {
     let promise: CancellablePromise<ForumTopic>;
     if(topicId) {
       promise = cache.getTopicPromises.get(topicId);
-      if(promise) {
+      if(promise && !fresh) {
         return promise;
       }
 
@@ -2661,9 +2667,10 @@ export default class DialogsStorage extends AppManager {
         return Promise.resolve(undefined);
       }
 
-      cache.getTopicPromises.set(topicId, promise = deferredPromise());
+      if(!promise) cache.getTopicPromises.set(topicId, promise = deferredPromise());
     }
 
+    if(fresh) cache.getTopicsPromise = undefined;
     cache.getTopicsPromise ??= pause(0).then(() => {
       const promises: {[topicId: number]: typeof promise} = {};
       const ids: number[] = [];
@@ -2787,14 +2794,14 @@ export default class DialogsStorage extends AppManager {
     return forumTopics?.topics?.get(topicId) || forumTopics?.temporaryTopics?.get(topicId);
   }
 
-  public getForumTopicOrReload(peerId: PeerId, topicId: number) {
+  public getForumTopicOrReload(peerId: PeerId, topicId: number, fresh?: boolean) {
     const forumTopic = this.getForumTopic(peerId, topicId);
     if(forumTopic) {
       return forumTopic;
     }
 
     const cache = this.getForumTopicsCache(peerId);
-    return cache?.deletedTopics?.has(topicId) ? undefined : this.getForumTopicById(peerId, topicId);
+    return cache?.deletedTopics?.has(topicId) ? undefined : this.getForumTopicById(peerId, topicId, fresh);
   }
 
   public processTopics<T extends MaybePromise<{topics: MTForumTopic[], pts?: number}>>(peerId: PeerId, result: T) {

@@ -175,12 +175,15 @@ export default abstract class ApiManagerMethods extends AppManager {
     processResult?: (response: MethodDeclMap[T]['res']) => R,
     processError?: (error: ApiError) => any,
     params?: MethodDeclMap[T]['req'],
-    options?: InvokeApiOptions & {cacheKey?: string, overwrite?: boolean}
+    // * `overwrite` takes the place of a request under way, whose callers then get this one's answer;
+    // * `fresh` stays out of the shared requests: it neither joins one nor answers anyone else
+    options?: InvokeApiOptions & {cacheKey?: string, overwrite?: boolean, fresh?: boolean}
   }): Promise<Awaited<R>> {
     o.params ??= {};
     o.options ??= {};
 
     const {method, processResult, processError, params, options} = o;
+    if(options.fresh) return this.invokeApi(method, params, options).then(processResult, processError);
     const cache = this.apiPromisesSingleProcess;
     const cacheKey = options.cacheKey || JSON.stringify(params);
     const map = cache[method] ??= new Map();

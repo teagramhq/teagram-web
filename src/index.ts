@@ -7,7 +7,7 @@
 import '@helpers/dom/previewUnfreeze';
 import '@helpers/dom/previewRaf';
 import '@helpers/stickerSetLink';
-import {loadFragmentLinks} from '@helpers/loadFragmentLinks';
+import {loadFragmentLinks, loadStartupFragmentLinks} from '@helpers/loadFragmentLinks';
 import {restorePrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
 
 import App from '@config/app';
@@ -696,7 +696,7 @@ const onDocumentReady = async() => {
   const hash = location.hash;
   // The link chunk imports the chat manager, whose API calls fail before sign-in and log the session out in a
   // reload loop that keeps the link; a signed-out start waits for the chat manager to load the chunk itself.
-  if(hash.startsWith('#~') && authState._ === 'authStateSignedIn') await loadFragmentLinks(hash, getRuntimeServerId() === 'default');
+  if(hash.startsWith('#~') && authState._ === 'authStateSignedIn') await loadStartupFragmentLinks(hash, getRuntimeServerId() === 'default');
   const splitted = hash.split('?');
   const params = hash.startsWith('#~') ? {} : parseUriParamsLine(splitted[1] ?? splitted[0].slice(1));
   const webAuthTokenIsTest = params.tgWebAuthTest !== undefined && !!+params.tgWebAuthTest;

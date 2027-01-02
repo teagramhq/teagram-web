@@ -1,7 +1,7 @@
 import type SidebarSlider from '@components/slider';
 import type SliderSuperTab from '@components/sliderTab';
 import type {LangPackKey} from '@lib/langPack';
-import {highlightMenuControl, highlightSettingsEntry} from './highlight';
+import {focusControl, highlightMenuControl, highlightSettingsEntry} from './highlight';
 import {findSettingsLink} from './link';
 import {openSectionTab} from './openers';
 import {ROOT_SECTION_ID} from './registry';
@@ -85,4 +85,15 @@ export async function openSettingsDeepLink(path: string, highlight: string, slid
 
   await openSettingsSection(link.sectionId, (highlight as LangPackKey) || link.highlight, settingsTab);
   return true;
+}
+
+/** Points at the field of the open profile editor that `tg://settings/<path>` names. */
+export function pointAtProfileField(tab: SliderSuperTab, path: string) {
+  // which label a path names is the link table's business, the same table the search copies links from
+  const key = findSettingsLink(path)?.highlight;
+  if(!key) {
+    return;
+  }
+
+  focusControl(key, {root: tab.container, middleware: tab.middlewareHelper.get()});
 }

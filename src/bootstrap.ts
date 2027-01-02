@@ -1,6 +1,6 @@
 import './serverPicker.scss';
 import {fetchTeagramDeploymentConfig} from '@config/deploymentConfig';
-import {HOSTLESS_LINK_HOST, hasCrossServerProfileContext, hasPrivateUsernameInviteAccountProfileContext} from '@config/serverHost';
+import {HOSTLESS_LINK_HOST, hasCrossServerProfileContext, hasPrivateUsernameInviteAccountProfileContext, privatePostFragmentType} from '@config/serverHost';
 import {
   ACTIVE_SERVER_ID_KEY,
   DEFAULT_SERVER_HOST,
@@ -22,6 +22,7 @@ import {
 import type {ServerSelectionAction} from '@config/serverSelection';
 import type {MtprotoTarget} from '@config/mtprotoTarget';
 import {setActiveServerContext as setActiveContext} from '@config/activeServer';
+import pause from '@helpers/schedulers/pause';
 // Its database is named as it loads. Loaded here, before a server is set, so that the page of any server
 // keeps its passcode record, language and notification keys in `tweb-common`
 import '@lib/commonStateStorage';
@@ -283,7 +284,48 @@ let linkOpened = false;
 let capturesAtStart: number;
 const noteOpenedLink = () => {
   linkOpened ||= location.hash.startsWith('#~');
+  timePrivatePost();
 };
+
+// * a private post (type 3, no host) has 15 seconds from its opening, every wait of the start included: the
+// * app counts them from this time
+const linkClock = globalThis as {__TEAGRAM_LINK_ASKED_AT__?: number};
+const isPrivatePost = (fragment: string) => privatePostFragmentType(fragment) === 'Q';
+// * the link the time is kept for: the passcode lock takes it out of the address and puts it back
+let timedPost: string;
+const timePrivatePost = () => {
+  const {hash} = location;
+  const askedAt = linkClock.__TEAGRAM_LINK_ASKED_AT__;
+  if(!isPrivatePost(hash)) {
+    // * another link takes the timed one's place, and its time goes with it. The passcode lock leaves none
+    if(hash && askedAt) delete linkClock.__TEAGRAM_LINK_ASKED_AT__;
+    return;
+  }
+
+  // * 0: a sign-in card has been up, and the app times what waits behind it
+  if(askedAt === 0 || askedAt && hash === timedPost) return;
+  timedPost = hash;
+  const now = linkClock.__TEAGRAM_LINK_ASKED_AT__ = Date.now();
+  setTimeout(tellLatePost, 15000, hash, now);
+};
+
+// * the app has not taken the link, so a post that is late is told of here, and -1 has the app leave it alone.
+// * Not over a server card, which says what it waits for, nor to a visitor who has yet to sign in
+function tellLatePost(link: string, askedAt: number) {
+  if(linkClock.__TEAGRAM_LINK_ASKED_AT__ !== askedAt || location.hash !== link || serverCard || !hasSignedInAccount('')) return;
+  linkClock.__TEAGRAM_LINK_ASKED_AT__ = -1;
+  // before the language pack, as the other failures of the start are
+  const toasts = document.createElement('div');
+  toasts.className = 'toasts-container';
+  toasts.setAttribute('role', 'alert');
+  const toast = document.createElement('div');
+  toast.className = 'toast is-visible';
+  toast.textContent = 'An error occurred. Please try again later.';
+  toasts.append(toast);
+  document.body.append(toasts);
+  setTimeout(() => toasts.remove(), 3000);
+}
+
 const openedLinkSinceStartup = () => linkOpened || getPrivateUsernameInviteCaptureCount() > capturesAtStart;
 
 // The sender of an invite holds it for this tab until a check of its server passes. A link opened
@@ -558,16 +600,27 @@ async function boot() {
   let rejectedStartupFragment = false;
   let unreadStartupFragment = false;
   if(startupFragment) {
-    const {clearIfCurrent, validateStartupFragment} = await import('@helpers/validateFragmentLink');
-    const validation = validateStartupFragment(startupFragment, config, pageHost);
-    const valid = await validation;
+    // * this check is part of a private post's 15 seconds: one that stalls or fails does not hold the start past
+    // * them, and leaves the link unread
+    const privatePost = isPrivatePost(startupFragment);
+    const read = async() => {
+      const {clearIfCurrent, validateStartupFragment} = await import('@helpers/validateFragmentLink');
+      return {clearIfCurrent, valid: await validateStartupFragment(startupFragment, config, pageHost)};
+    };
+    const {clearIfCurrent, valid} = (await (privatePost ?
+      Promise.race([read(), pause(10000)]).catch((error): void => console.error('Could not check the link', error)) :
+      read())) || {};
     if(replaced()) return boot();
     rejectedStartupFragment = !valid;
-    unreadStartupFragment = valid === undefined;
-    await clearIfCurrent(startupFragment, Promise.resolve(valid));
+    // * an unread private post stays for another try, and the app tells of the failure. With another server
+    // * saved it is dropped below, as any link of Teagram's
+    const kept = privatePost && valid === undefined;
+    unreadStartupFragment = valid === undefined && !kept;
+    if(!kept) await clearIfCurrent(startupFragment, Promise.resolve(valid));
     // A rejected fragment never auto-connects to a saved custom server; the default server keeps its normal startup.
     // Rejected links follow the same configured or unconfigured startup as an empty hash.
-    if(valid && !deferredPrivateInviteAccountHandoff &&
+    // A private post without a host is Teagram's server's: it routes nowhere else, and is not to wait for the router
+    if(valid && !privatePost && !deferredPrivateInviteAccountHandoff &&
       (location.hash === startupFragment || capturedFragment === startupFragment)) {
       const {routeHostedStartupFragment} = await import('@lib/crossServerFragmentBoot');
       await routeHostedStartupFragment(startupFragment, DEFAULT_SERVER_HOST, (fragment) =>
@@ -699,6 +752,7 @@ async function boot() {
 export async function startBootstrap() {
   capturesAtStart = getPrivateUsernameInviteCaptureCount();
   window.addEventListener('hashchange', noteOpenedLink);
+  timePrivatePost();
   try {
     await boot();
   } catch(error) {

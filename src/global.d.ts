@@ -322,6 +322,8 @@ declare global {
     handled?: boolean,
     authKeyRecoveryId?: number,
     originalError?: any,
+    /** the history whose read failed */
+    historyOf?: {peerId: PeerId, threadId?: number},
     /** a send that failed with its message already in the chat, or offered for a retry */
     queued?: boolean,
     /** what of a text reached no message, when it failed to send */

@@ -1,6 +1,7 @@
-import {afterEach, describe, expect, it, vi} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {MTProtoTarget} from '@config/mtprotoTarget';
 import {getReservedInviteAccountProfileRejection} from '@/lib/reservedInviteAccountProfile';
+import {ACTIVE_SERVER_ID_KEY} from '@config/serverSelection';
 
 const handoffMocks = vi.hoisted(() => ({
   capture: vi.fn(),
@@ -14,7 +15,8 @@ const handoffMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@config/deploymentConfig', () => ({fetchTeagramDeploymentConfig: handoffMocks.fetchConfig}));
-vi.mock('@config/serverHost', () => ({
+vi.mock('@config/serverHost', async(importOriginal) => ({
+  privatePostFragmentType: (await importOriginal<typeof import('@config/serverHost')>()).privatePostFragmentType,
   CROSS_SERVER_PROFILE_CONTEXT_KEY: 'cross-server-profile',
   DEFAULT_SERVER_HOST: 'web.teagram.io',
   PRIVATE_USERNAME_INVITE_ACCOUNT_PROFILE_CONTEXT_KEY: 'private-invite-account-profile-context',
@@ -67,6 +69,20 @@ async function expectIdentityChange() {
   expect(document.querySelector(selector)).toBeNull();
   expect(document.body.textContent).toContain('This server no longer matches the identity pinned in this browser');
 }
+
+// a start made by an earlier test still listens on this window, and would time the next one's links
+const hashListeners: EventListener[] = [];
+const addEventListener = window.addEventListener.bind(window);
+beforeEach(() => {
+  vi.spyOn(window, 'addEventListener').mockImplementation((type: string, listener: any, options?: any) => {
+    if(type === 'hashchange') hashListeners.push(listener);
+    addEventListener(type, listener, options);
+  });
+});
+afterEach(() => {
+  hashListeners.splice(0).forEach((listener) => window.removeEventListener('hashchange', listener));
+  vi.mocked(window.addEventListener).mockRestore?.();
+});
 
 describe('bootstrap private username invite account handoff', () => {
   afterEach(() => {
@@ -395,4 +411,248 @@ describe('bootstrap private username invite account handoff', () => {
     expect(handoffMocks.reject).toHaveBeenCalledOnce();
     expect(handoffMocks.reject).toHaveBeenCalledWith(window, 'server-identity-unavailable');
   });
+
+  // * a type 3 fragment link, channel 42, post 2: the checks run as shipped, and what they load does not arrive
+  it.each([
+    ['stalls', () => new Promise<never>(() => {}), 10_000],
+    ['fails to load', async(): Promise<never> => { throw new TypeError('Failed to fetch dynamically imported module'); }, 0]
+  ])('starts the app and keeps a private post link when its decoder %s', async(_, load, wait) => {
+    const fragment = '#~QwEqAg';
+    const importApp = vi.fn();
+    vi.useFakeTimers();
+    vi.doMock('@lib/fragmentLink', load);
+    // * the app of an earlier case stays imported
+    vi.doMock('../index', () => {
+      importApp();
+      return {};
+    });
+    history.replaceState(history.state, '', '/' + fragment);
+
+    try {
+      const {startBootstrap} = await import('@/bootstrap');
+      let started = false;
+      const openedAt = Date.now();
+      void startBootstrap().then(() => started = true);
+      await vi.dynamicImportSettled().catch(() => {});
+      await vi.advanceTimersByTimeAsync(wait);
+      await vi.waitFor(() => expect(started).toBe(true));
+
+      expect(importApp).toHaveBeenCalledOnce();
+      expect(location.hash).toBe(fragment);
+      expect((globalThis as any).__TEAGRAM_LINK_ASKED_AT__).toBe(openedAt);
+    } finally {
+      delete (globalThis as any).__TEAGRAM_LINK_ASKED_AT__;
+      vi.doUnmock('@lib/fragmentLink');
+      vi.useRealTimers();
+    }
+  });
+
+  // * the app counts the link's 15 seconds from this time, whatever the start waited for meanwhile
+  it('times a private post link over a slow configuration and a server lookup that stalls past it', async() => {
+    const id = `custom-${'a'.repeat(64)}`;
+    const target = {mode: 'private', endpoint: 'wss://chat.example/apiws'};
+    const importApp = vi.fn();
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', class extends EventTarget {
+      static CLOSING = 2;
+      readyState = 1;
+      close() {}
+      constructor() {
+        super();
+        queueMicrotask(() => this.dispatchEvent(new Event('open')));
+      }
+    });
+    vi.doMock('../index', () => {
+      importApp();
+      return {};
+    });
+    handoffMocks.fetchConfig.mockImplementation(() => new Promise((resolve) =>
+      setTimeout(() => resolve({server: 'chat.example', autoGuest: false} as never), 4_000)));
+    handoffMocks.resolveProfile.mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve({
+      id,
+      pinState: 'trusted',
+      server: {host: 'chat.example', id, target, spkiFingerprint: 'a'.repeat(64)}
+    }), 20_000)));
+    localStorage.setItem(ACTIVE_SERVER_ID_KEY, id);
+    history.replaceState(history.state, '', '/#~QwEqAg');
+
+    try {
+      const {startBootstrap} = await import('@/bootstrap');
+      const openedAt = Date.now();
+      let started = false;
+      void startBootstrap().then(() => started = true);
+      await vi.advanceTimersByTimeAsync(4_000);
+      // * the checks before the lookup load their code in real time
+      await vi.waitFor(() => expect(handoffMocks.resolveProfile).toHaveBeenCalled(), {timeout: 30_000});
+      await vi.advanceTimersByTimeAsync(20_000);
+      await vi.waitFor(() => expect(started).toBe(true), {timeout: 30_000});
+      expect(Date.now() - openedAt).toBeGreaterThan(15_000);
+
+      expect(importApp).toHaveBeenCalledOnce();
+      expect((globalThis as any).__TEAGRAM_LINK_ASKED_AT__).toBe(openedAt);
+    } finally {
+      delete (globalThis as any).__TEAGRAM_LINK_ASKED_AT__;
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a private post link\'s time through presses that retry nothing, and times a newer link anew', async() => {
+    const runtime = globalThis as {__TEAGRAM_LINK_ASKED_AT__?: number};
+    const button = document.createElement('button');
+    const blank = document.createElement('div');
+    document.body.append(button, blank);
+    const key = (key: string) => blank.dispatchEvent(new KeyboardEvent('keydown', {key, bubbles: true}));
+    vi.useFakeTimers();
+    history.replaceState(history.state, '', '/#~QwEqAg');
+
+    try {
+      const {startBootstrap} = await import('@/bootstrap');
+      const openedAt = Date.now();
+      await startBootstrap();
+      const later = async(event: () => void) => {
+        await vi.advanceTimersByTimeAsync(20_000);
+        event();
+        return runtime.__TEAGRAM_LINK_ASKED_AT__;
+      };
+
+      expect(await later(() => blank.click())).toBe(openedAt);
+      expect(await later(() => button.click())).toBe(openedAt);
+      expect(await later(() => key('Enter'))).toBe(openedAt);
+
+      const goTo = (hash: string) => () => {
+        history.replaceState(history.state, '', '/' + hash);
+        window.dispatchEvent(new Event('hashchange'));
+      };
+      // * the passcode lock takes the link out of the address, and its unlock puts it back
+      expect(await later(goTo(''))).toBe(openedAt);
+      expect(await later(goTo('#~QwEqAg'))).toBe(openedAt);
+
+      let now = await later(goTo('#~QwEqAw'));
+      expect(now).toBe(Date.now());
+
+      // * the same link, opened again once the app has taken it
+      delete runtime.__TEAGRAM_LINK_ASKED_AT__;
+      now = await later(goTo('#~QwEqAw'));
+      expect(now).toBe(Date.now());
+
+      // * a sign-in card is up
+      runtime.__TEAGRAM_LINK_ASKED_AT__ = 0;
+      expect(await later(goTo('#~QwEqAg'))).toBe(0);
+    } finally {
+      delete runtime.__TEAGRAM_LINK_ASKED_AT__;
+      button.remove();
+      blank.remove();
+      vi.useRealTimers();
+    }
+  });
+
+  // * nothing of the app is there yet to tell of a link the start holds past its 15 seconds
+  it.each([
+    ['a signed-in user', '1', ['An error occurred. Please try again later.']],
+    // * signing in takes their own time
+    ['a visitor who is not signed in', '0', []]
+  ])('tells %s of a private post link held by a stalled configuration fetch', async(_, accounts, told) => {
+    const importApp = vi.fn();
+    let configure: (config: undefined) => void;
+    vi.useFakeTimers();
+    vi.doMock('../index', () => {
+      importApp();
+      return {};
+    });
+    handoffMocks.fetchConfig.mockImplementation(() => new Promise((resolve) => configure = resolve));
+    localStorage.setItem('number_of_accounts', accounts);
+    history.replaceState(history.state, '', '/#~QwEqAg');
+    const shown = () => [...document.querySelectorAll('.toast')].map((toast) => toast.textContent);
+
+    try {
+      const {startBootstrap} = await import('@/bootstrap');
+      let started = false;
+      void startBootstrap().then(() => started = true);
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(shown()).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(shown()).toEqual(told);
+      expect(location.hash).toBe('#~QwEqAg');
+
+      await vi.advanceTimersByTimeAsync(20_000);
+      configure(undefined);
+      await vi.waitFor(() => expect(started).toBe(true), {timeout: 30_000});
+
+      expect(importApp).toHaveBeenCalledOnce();
+      expect(location.hash).toBe('#~QwEqAg');
+      // * -1 is a link already told of, which the app leaves alone
+      if(told.length) expect((globalThis as any).__TEAGRAM_LINK_ASKED_AT__).toBe(-1);
+      expect(document.body.textContent).not.toContain('Could not start');
+    } finally {
+      delete (globalThis as any).__TEAGRAM_LINK_ASKED_AT__;
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['still waiting', 5_000],
+    ['already told of as late', 15_000]
+  ])('drops the time of a private post link %s when another link takes its place', async(_, waited) => {
+    let configure: (config: undefined) => void;
+    vi.useFakeTimers();
+    vi.doMock('../index', () => ({}));
+    handoffMocks.fetchConfig.mockImplementation(() => new Promise((resolve) => configure = resolve));
+    localStorage.setItem('number_of_accounts', '1');
+    history.replaceState(history.state, '', '/#~QwEqAg');
+    const clock = globalThis as {__TEAGRAM_LINK_ASKED_AT__?: number};
+    const open = (fragment: string) => {
+      history.replaceState(history.state, '', '/' + fragment);
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    };
+
+    try {
+      const {startBootstrap} = await import('@/bootstrap');
+      let started = false;
+      void startBootstrap().then(() => started = true);
+      await vi.advanceTimersByTimeAsync(waited);
+
+      // * a link that names a server, which the start does not time
+      open('#~YwEqAg');
+      expect(clock.__TEAGRAM_LINK_ASKED_AT__).toBeUndefined();
+
+      // * the first link again is a new opening
+      open('#~QwEqAg');
+      expect(clock.__TEAGRAM_LINK_ASKED_AT__).toBe(Date.now());
+
+      configure(undefined);
+      await vi.waitFor(() => expect(started).toBe(true), {timeout: 30_000});
+    } finally {
+      delete clock.__TEAGRAM_LINK_ASKED_AT__;
+      document.querySelectorAll('.toasts-container').forEach((toasts) => toasts.remove());
+      vi.useRealTimers();
+    }
+  });
+
+  // * a post link without a host routes nowhere else, so the router for those that do is not asked for
+  it.each([
+    ['stalls', () => new Promise<never>(() => {})],
+    ['fails to load', async(): Promise<never> => { throw new TypeError('Failed to fetch dynamically imported module'); }]
+  ])('starts the app with a checked private post link when the server router %s', async(_, load) => {
+    const fragment = '#~QwEqAg';
+    const importApp = vi.fn();
+    vi.doMock('@lib/crossServerFragmentBoot', load);
+    vi.doMock('../index', () => {
+      importApp();
+      return {};
+    });
+    history.replaceState(history.state, '', '/' + fragment);
+
+    try {
+      const {startBootstrap} = await import('@/bootstrap');
+      await startBootstrap();
+
+      expect(importApp).toHaveBeenCalledOnce();
+      expect(location.hash).toBe(fragment);
+      expect(document.body.textContent).not.toContain('Could not start');
+    } finally {
+      delete (globalThis as any).__TEAGRAM_LINK_ASKED_AT__;
+      vi.doUnmock('@lib/crossServerFragmentBoot');
+    }
+  }, 20_000);
 });

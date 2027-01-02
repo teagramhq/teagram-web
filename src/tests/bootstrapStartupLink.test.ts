@@ -531,6 +531,34 @@ describe('a startup link whose decoder does not load', () => {
     expect(mocks[card]).toHaveBeenCalledOnce();
     expect(logged).toHaveBeenCalled();
   }, 60_000);
+
+  // * the app says so itself, once it is there, and the link can be tried again
+  const post = encodeFragmentLink({type: 3, channelId: BigInt(42), messageId: BigInt(2)});
+
+  it.each(['', 'web.teagram.io'])('keeps a private post of Teagram\'s server for another try, with "%s" saved', async(choice) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    if(choice) localStorage.setItem(SERVER_CHOICE_KEY, choice);
+    open(post);
+
+    await start();
+
+    expect(location.hash).toBe(post);
+    expect(sessionStorage.getItem(REFUSED)).toBeNull();
+    expect(mocks.own).toHaveBeenCalledOnce();
+    delete (globalThis as any).__TEAGRAM_LINK_ASKED_AT__;
+  }, 60_000);
+
+  it('drops a private post of Teagram\'s server with another server saved', async() => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    localStorage.setItem(SERVER_CHOICE_KEY, 'chat.example');
+    open(post);
+
+    await start();
+
+    expect(location.hash).toBe('');
+    expect(JSON.parse(sessionStorage.getItem(REFUSED))).toEqual({key: 'Teagram.Server.LinkUnopened', host: 'chat.example'});
+    delete (globalThis as any).__TEAGRAM_LINK_ASKED_AT__;
+  }, 60_000);
 });
 
 describe('a start right after the server card reloaded the page', () => {

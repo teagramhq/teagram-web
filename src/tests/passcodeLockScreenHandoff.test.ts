@@ -51,7 +51,12 @@ it('shows the lock screen when the worker refuses the key and is locked', async(
   expect(mocks.saveKey).not.toHaveBeenCalled();
   expect(console.error).toHaveBeenCalled();
 
+  // * a post link waiting for the app keeps its deadline through the unlock
+  const clock = globalThis as {__TEAGRAM_LINK_ASKED_AT__?: number};
+  clock.__TEAGRAM_LINK_ASKED_AT__ = 1;
   controller.unlock();
+  expect(clock.__TEAGRAM_LINK_ASKED_AT__).toBe(1);
+  delete clock.__TEAGRAM_LINK_ASKED_AT__;
   await vi.waitFor(() => expect(onStarted).toHaveBeenCalled());
   // * it leaves with an animation, which must not outlive the document of the test
   await vi.waitFor(() => expect(document.querySelector('.passcode-lock-screen')).toBeNull(), {timeout: 5000});

@@ -6396,6 +6396,16 @@ export default class ChatBubbles {
     this.chat.container.classList.toggle('is-go-down-visible', visible);
   }
 
+  /** Which change of peer is the current one. */
+  public get peerChangeId() {
+    return this.setPeerTempId;
+  }
+
+  /** Stops the change of peer under way: what of it is still to come lands nowhere. */
+  public cancelPeerChange() {
+    ++this.setPeerTempId;
+  }
+
   public cleanup(bubblesToo = false) {
     this.log('cleanup');
 
@@ -7014,6 +7024,7 @@ export default class ChatBubbles {
         middleware,
         text: options.text,
         entities: options.entities,
+        quiet: options.quiet,
         deferUiCallbacks: true
       };
       preparedPeerChange = !samePeer ?
@@ -7050,7 +7061,9 @@ export default class ChatBubbles {
           !isJump && !additionalFullMid && lastMsgFullMid === topMessageFullMid ? EMPTY_FULL_MID : lastMsgFullMid,
           true,
           isJump,
-          additionalFullMid
+          additionalFullMid,
+          false,
+          options.fresh
         );
       } else {
         historyRequest = Promise.resolve({
@@ -7285,7 +7298,7 @@ export default class ChatBubbles {
           }
         }
 
-        if(isTarget && !foundTarget) {
+        if(isTarget && !foundTarget && !options.quiet) {
           afterSetPromise.then(() => {
             toastNew({langPackKey: 'MessageNotFound'});
           });
@@ -13673,7 +13686,7 @@ export default class ChatBubbles {
     });
   };
 
-  public requestHistory(offsetId: number | FullMid, limit: number, backLimit: number): Promise<AckedResult<LocalHistoryResult>>  {
+  public requestHistory(offsetId: number | FullMid, limit: number, backLimit: number, fresh?: boolean): Promise<AckedResult<LocalHistoryResult>>  {
     // * the page `prefetchOpenHistory` already asked for in this peer change
     const prefetch = this.historyPrefetch;
     if(prefetch?.tempId === this.setPeerTempId && prefetch.maxId === offsetId && prefetch.loadCount === limit && prefetch.backLimit === backLimit) {
@@ -13736,7 +13749,8 @@ export default class ChatBubbles {
         offsetPeerId,
         offsetId,
         limit,
-        backLimit
+        backLimit,
+        fresh
       });
     } else if(this.chat.type === ChatType.Pinned) {
       return this.managers.acknowledged.appMessagesManager.getHistory({
@@ -14868,13 +14882,13 @@ export default class ChatBubbles {
     }
   }
 
-  public getHistory1(maxId?: FullMid, reverse?: boolean, isBackLimit?: boolean, additionalFullMid?: FullMid, justLoad?: boolean) {
+  public getHistory1(maxId?: FullMid, reverse?: boolean, isBackLimit?: boolean, additionalFullMid?: FullMid, justLoad?: boolean, fresh?: boolean) {
     const peerId = this.peerId;
     const middleware = this.getMiddleware(justLoad ? undefined : () => {
       return (reverse ? this.getHistoryTopPromise : this.getHistoryBottomPromise) === waitPromise;
     });
 
-    const result = this.getHistory(maxId, reverse, isBackLimit, additionalFullMid, justLoad, middleware);
+    const result = this.getHistory(maxId, reverse, isBackLimit, additionalFullMid, justLoad, middleware, fresh);
     const waitPromise = result.then((res) => res && (res.waitPromise || res.promise));
 
     (reverse ? this.getHistoryTopPromise = waitPromise : this.getHistoryBottomPromise = waitPromise);
@@ -14937,7 +14951,8 @@ export default class ChatBubbles {
     isBackLimit = false,
     additionalFullMid?: FullMid,
     justLoad = false,
-    middleware?: () => boolean
+    middleware?: () => boolean,
+    fresh?: boolean
   ): Promise<{cached: boolean, promise: Promise<void>, waitPromise: Promise<any>}> {
     const peerId = this.peerId;
     const prioritizeFirstPaint = this.isFirstLoad && reverse && !isBackLimit && this.chat.type === ChatType.Chat;
@@ -14948,7 +14963,7 @@ export default class ChatBubbles {
     /* const result = additionMsgID ?
       {history: [additionMsgID]} :
       appMessagesManager.getHistory(this.peerId, maxId, loadCount, backLimit); */
-    let result: AckedResult<MyHistoryResult> = await this.requestHistory(maxId, loadCount, backLimit) as any;
+    let result: AckedResult<MyHistoryResult> = await this.requestHistory(maxId, loadCount, backLimit, fresh) as any;
     let resultPromise: typeof result['result'];
     const deferredHistoryPromises: Promise<void>[] = [];
 

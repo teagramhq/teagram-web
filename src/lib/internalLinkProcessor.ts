@@ -44,8 +44,6 @@ import createNewGroupTab from '@components/sidebarLeft/tabs/createNewGroupTab';
 import {AppEditProfileTab, AppSettingsTab, getEditProfileInitArgs} from '@components/solidJsTabs';
 import {getStickerSetInputByShortName} from '@lib/appManagers/utils/stickers/getStickerSetInput';
 import showAddBotToChat from '@components/popups/addBotToChat';
-import getBotAddToChatScope from '@appManagers/utils/bots/getBotAddToChatScope';
-import parseBotAdminRights from '@appManagers/utils/bots/parseBotAdminRights';
 import isEphemeralMessage from '@appManagers/utils/messages/isEphemeralMessage';
 import parseChatSpecificTag from '@lib/richTextProcessor/parseChatSpecificTag';
 import searchByTag from '@lib/richTextProcessor/searchByTag';
@@ -525,6 +523,14 @@ export class InternalLinkProcessor {
       }
     });
 
+    // * see `wrapUrl`
+    addAnchorListener({
+      name: 'fragmentPost',
+      noPathnameParams: true,
+      noUriParams: true,
+      callback: ({element}) => appImManager.openWhenLoaded(loadFragmentLinks(), ({openFragmentPostClick}) => openFragmentPostClick(element.href))
+    });
+
     addAnchorListener<{
       uriParams: {
         channel: string,
@@ -897,19 +903,8 @@ export class InternalLinkProcessor {
                 return;
               }
 
-              const [{findSettingsLink}, {focusControl}] = await Promise.all([
-                import('@lib/settingsSearch/link'),
-                import('@lib/settingsSearch/highlight')
-              ]);
-
-              // which label a path names is the link table's business, the same
-              // table the search copies links from
-              const key = findSettingsLink(path)?.highlight;
-              if(!key) {
-                return;
-              }
-
-              focusControl(key, {root: tab.container, middleware: tab.middlewareHelper.get()});
+              const {pointAtProfileField} = await import('@lib/settingsSearch/navigate');
+              pointAtProfileField(tab, path);
             });
           }
           case 'edit/add-account':
@@ -1115,24 +1110,9 @@ export class InternalLinkProcessor {
   }
 
   public processMessageLink = (link: InternalLink.InternalLinkMessage) => {
+    // * rare enough to load when asked for
     if(link.startgroup !== undefined || link.startchannel !== undefined) {
-      const requestedRights = parseBotAdminRights(link.admin);
-      const scope = getBotAddToChatScope(link, requestedRights);
-      return this.managers.appUsersManager.resolveUsername(link.domain).then(async(peer) => {
-        if(peer._ === 'user' && peer.pFlags.bot) {
-          await showAddBotToChat({
-            botId: peer.id as BotId,
-            scope,
-            startParam: link.startgroup,
-            requestedRights
-          });
-          return;
-        }
-
-        await appImManager.openUsername({userName: link.domain});
-      }, (err: ApiError) => {
-        this.showUsernameResolveError(err);
-      });
+      return appImManager.openWhenLoaded(loadFragmentLinks(), ({openBotAddToChatLink}) => openBotAddToChatLink(link, this, showAddBotToChat));
     }
 
     const postId = link.post ? +link.post : undefined;
@@ -1155,7 +1135,7 @@ export class InternalLinkProcessor {
 
   // The ID handling is a separate chunk: private post links are rare and need exact 63-bit IDs.
   public processPrivatePostLink = (link: InternalLink.InternalLinkPrivatePost) =>
-    loadFragmentLinks().then(({openPrivatePostLink}) => openPrivatePostLink(link));
+    appImManager.openWhenLoaded(loadFragmentLinks(), ({openPrivatePostLink}) => openPrivatePostLink(link));
 
   public processStickerSetLink = (link: InternalLink.InternalLinkStickerSet | InternalLink.InternalLinkEmojiSet) => {
     return showStickersPopup(getStickerSetInputByShortName(link.set), link._ === INTERNAL_LINK_TYPE.EMOJI_SET);
