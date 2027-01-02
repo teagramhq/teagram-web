@@ -19,7 +19,7 @@ import {isWebAppNameValid} from '@lib/richTextProcessor/webAppNameValidator';
 import appImManager from '@lib/appImManager';
 import {INTERNAL_LINK_TYPE, InternalLinkTypeMap, InternalLink} from '@lib/internalLink';
 import {TabManagers} from '@lib/managers';
-import {createStoriesViewerWithPeer} from '@components/stories/viewer';
+import {createStoriesViewerWithPeer} from '@components/stories/lazyViewer';
 import {simulateClickEvent} from '@helpers/dom/clickEvent';
 import shake from '@helpers/dom/shake';
 import showPremiumPopup from '@components/popups/premium';

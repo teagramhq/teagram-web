@@ -41,7 +41,7 @@ import Slideshow from '@components/slideshow';
 import * as tabs from '@components/solidJsTabs/tabs';
 import {AppChatFoldersTab, AppEditFolderTab} from '@components/solidJsTabs/tabs';
 import {StoriesProvider, useStories} from '@components/stories/store';
-import {createStoriesViewer, createStoriesViewerWithPeer, createStoriesViewerWithProvider} from '@components/stories/viewer';
+import {createStoriesViewer, createStoriesViewerWithPeer, createStoriesViewerWithProvider} from '@components/stories/lazyViewer';
 import {hideToast, toast, toastNew} from '@components/toast';
 import {TranslatableMessageTsx} from '@components/translatableMessage';
 import {wrapAdaptiveCustomEmoji} from '@components/wrappers/customEmojiSimple';
