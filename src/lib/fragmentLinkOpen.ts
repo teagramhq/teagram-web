@@ -10,13 +10,12 @@ import {DEFAULT_SERVER_HOST} from '@config/serverHost';
 import {getActiveServerHost} from '@config/serverContext';
 import appNavigationController from '@components/appNavigationController';
 import {toAppMessageId} from '@lib/privatePostLinkIds';
-import {CANCELLED, cancelPrivatePostLink, openPrivatePostLink, openPrivatePostLinkOrThrow} from '@lib/openPrivatePostLink';
+import {CANCELLED, cancelPrivatePostLink, openPrivatePostLink, openPrivatePostLinkOrThrow, retireFragment} from '@lib/openPrivatePostLink';
 import {getRuntimeServerId} from '@config/serverContext';
 
 const log = logger('FragmentLinkOpen');
 type FragmentLinkRuntime = typeof globalThis & {
-  __TEAGRAM_ROUTE_CROSS_SERVER_FRAGMENT__?: (fragment: string) => Promise<boolean>,
-  __TEAGRAM_CLEAR_CROSS_SERVER_PROFILE_FRAGMENT__?: (fragment: string) => void
+  __TEAGRAM_ROUTE_CROSS_SERVER_FRAGMENT__?: (fragment: string) => Promise<boolean>
 };
 
 // Unlike `appImManager.openUsername`, an unexpected failure reaches the caller so the code stays in the URL for a retry.
@@ -191,11 +190,7 @@ export async function openFragmentHash(fragment: string, isDefaultServer: boolea
   if(isPrivateUsernameV1InviteFragment(fragment)) takePrivateUsernameV1InviteFragment();
   try {
     await openFragmentLink(fragment, isDefaultServer);
-    if(location.hash === fragment) {
-      window.history.replaceState(window.history.state, '', `${location.pathname}${location.search}`);
-      appNavigationController.overrideHash('');
-      (globalThis as FragmentLinkRuntime).__TEAGRAM_CLEAR_CROSS_SERVER_PROFILE_FRAGMENT__?.(fragment);
-    }
+    if(location.hash === fragment) retireFragment(fragment);
   } catch(error) {
     // * the address belongs to whatever took this link's place
     if(error === CANCELLED) return;

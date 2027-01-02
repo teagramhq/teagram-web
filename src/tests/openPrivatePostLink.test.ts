@@ -23,7 +23,7 @@ vi.mock('@lib/internalLinkProcessor', () => ({default: {
 vi.mock('@components/toast', () => ({toastNew: mocks.toastNew}));
 
 import {INTERNAL_LINK_TYPE} from '@/lib/internalLink';
-import {openFragmentHash} from '@/lib/fragmentLinkOpen';
+import {openFragmentHash, openFragmentPostClick} from '@/lib/fragmentLinkOpen';
 import {openPrivatePostLink, openPrivatePostLinkOrThrow} from '@/lib/openPrivatePostLink';
 import {setAccountSwitchingTo, setCurrentAccount} from '@lib/accounts/getCurrentAccount';
 import appNavigationController from '@components/appNavigationController';
@@ -994,6 +994,69 @@ describe('open private post links', () => {
       await wait(15_000);
       expect(toasts()).toEqual(['Error.AnError']);
       expect(location.hash).toBe(fragment);
+    });
+  });
+
+  // * the lookup without an access hash can be refused long after nobody waits for it
+  it.each([
+    ['the zero-hash lookup is refused', 'channels.getChannels', undefined],
+    ['a forbidden channel is asked for again', 'channels.getChannels', forbidden],
+    ['the history read is still to come', 'channels.getChannels', channel]
+  ])('asks for nothing more when %s after the 15 seconds', async(_, method, cached) => {
+    const late: (() => void)[] = [];
+    if(cached) chats.set(CHANNEL_ID, cached === channel ? forbidden : cached);
+    server[method] = () => new Promise((resolve, reject) => late.push(() => cached ?
+      resolve({chats: [channel]}) :
+      reject({code: 400, type: 'PEER_ID_INVALID'})));
+
+    // * two links, one after the other, each with its reply still on the way
+    click();
+    await wait(1000);
+    click();
+    await wait(15_000);
+    expect(toasts()).toEqual(['Error.AnError']);
+
+    for(const reply of late) {
+      reply();
+      await wait(1000);
+    }
+
+    expect(requests('messages.getDialogs')).toBe(0);
+    expect(requests('messages.getHistory')).toBe(0);
+    expect(toasts()).toEqual(['Error.AnError']);
+  });
+
+  // * a same-server post clicked in a chat while the address bar's link waits for its history
+  describe('a post link clicked while another waits in the address bar', () => {
+    const clickPost = () => {
+      addAnchorListener({name: 'fragmentPost', noPathnameParams: true, noUriParams: true,
+        callback: ({element}) => openFragmentPostClick(element.href)});
+      const anchor = document.createElement('a');
+      anchor.href = 'https://web.teagram.io/' + encodeFragmentLink({type: 3, channelId: BigInt(42), messageId: BigInt(3)});
+      anchor.addEventListener('click', (e) => {
+        e.preventDefault();
+        (window as any).fragmentPost(anchor);
+      });
+      document.body.append(anchor);
+      anchor.click();
+      anchor.remove();
+    };
+
+    it.each([
+      ['refused', fail('PEER_ID_INVALID'), 'LinkNotFound'],
+      ['not answered in time', cut, 'Error.AnError']
+    ])('takes that link out of the address when it is %s', async(_, reply, toast) => {
+      chats.set(CHANNEL_ID, channel);
+      server['messages.getHistory'] = (params) => params.offset_id === 2 ? cut(params) : reply(params);
+      openFromAddressBar();
+      await wait();
+
+      clickPost();
+      await wait(20_000);
+
+      expect(requests('messages.getHistory')).toBe(2);
+      expect(toasts()).toEqual([toast]);
+      expect(location.hash).toBe('');
     });
   });
 

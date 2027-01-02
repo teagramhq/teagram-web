@@ -2649,7 +2649,8 @@ export default class DialogsStorage extends AppManager {
     return this.forumTopics.get(peerId);
   }
 
-  public getForumTopicById(peerId: PeerId, topicId?: number): Promise<ForumTopic> {
+  // * `fresh` does not wait behind the lookup under way, which may be waiting out its retries
+  public getForumTopicById(peerId: PeerId, topicId?: number, fresh?: boolean): Promise<ForumTopic> {
     if(!this.appPeersManager.isForum(peerId) && !this.appPeersManager.isBotforum(peerId)) {
       return Promise.reject(makeError('CHANNEL_FORUM_MISSING'));
     }
@@ -2658,7 +2659,7 @@ export default class DialogsStorage extends AppManager {
     let promise: CancellablePromise<ForumTopic>;
     if(topicId) {
       promise = cache.getTopicPromises.get(topicId);
-      if(promise) {
+      if(promise && !fresh) {
         return promise;
       }
 
@@ -2666,9 +2667,10 @@ export default class DialogsStorage extends AppManager {
         return Promise.resolve(undefined);
       }
 
-      cache.getTopicPromises.set(topicId, promise = deferredPromise());
+      if(!promise) cache.getTopicPromises.set(topicId, promise = deferredPromise());
     }
 
+    if(fresh) cache.getTopicsPromise = undefined;
     cache.getTopicsPromise ??= pause(0).then(() => {
       const promises: {[topicId: number]: typeof promise} = {};
       const ids: number[] = [];
@@ -2792,14 +2794,14 @@ export default class DialogsStorage extends AppManager {
     return forumTopics?.topics?.get(topicId) || forumTopics?.temporaryTopics?.get(topicId);
   }
 
-  public getForumTopicOrReload(peerId: PeerId, topicId: number) {
+  public getForumTopicOrReload(peerId: PeerId, topicId: number, fresh?: boolean) {
     const forumTopic = this.getForumTopic(peerId, topicId);
     if(forumTopic) {
       return forumTopic;
     }
 
     const cache = this.getForumTopicsCache(peerId);
-    return cache?.deletedTopics?.has(topicId) ? undefined : this.getForumTopicById(peerId, topicId);
+    return cache?.deletedTopics?.has(topicId) ? undefined : this.getForumTopicById(peerId, topicId, fresh);
   }
 
   public processTopics<T extends MaybePromise<{topics: MTForumTopic[], pts?: number}>>(peerId: PeerId, result: T) {

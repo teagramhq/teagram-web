@@ -20,7 +20,11 @@ vi.mock('@lib/appImManager', () => ({default: {op: mocks.op}}));
 vi.mock('@lib/openPrivatePostLink', () => ({
   CANCELLED: new Error('cancelled'),
   cancelPrivatePostLink: vi.fn(),
-  openPrivatePostLinkOrThrow: mocks.openPrivatePostLink
+  openPrivatePostLinkOrThrow: mocks.openPrivatePostLink,
+  retireFragment: (fragment: string) => {
+    history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+    mocks.clearCrossServerProfileFragment(fragment);
+  }
 }));
 vi.mock('@lib/rootScope', () => ({default: {get myId() { return mocks.myId; }, managers: {appUsersManager: {resolveUsername: mocks.resolveUsername}}}}));
 vi.mock('@lib/internalLinkProcessor', () => ({

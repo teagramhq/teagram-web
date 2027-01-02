@@ -14641,7 +14641,8 @@ export class AppMessagesManager extends AppManager {
     return batchPromise;
   }
 
-  public reloadMessage(peerId: PeerId, mid: number, overwrite?: boolean): MaybePromise<MyMessage> {
+  // * `fresh` asks for a channel's message on its own: a batch waits for the one before it, retries and all
+  public reloadMessage(peerId: PeerId, mid: number, overwrite?: boolean, fresh?: boolean): MaybePromise<MyMessage> {
     let message = this.getMessageByPeer(peerId, mid);
     if(this.isEphemeralMessage(message) || this.isEphemeralMessageId(mid)) {
       this.rootScope.dispatchEvent('messages_downloaded', {peerId, mids: [mid]});
@@ -14662,6 +14663,18 @@ export class AppMessagesManager extends AppManager {
     ) {
       this.rootScope.dispatchEvent('messages_downloaded', {peerId, mids: [mid]});
       return unavailableByCutoff ? this.generateEmptyMessage(mid) : message;
+    } else if(fresh && this.appPeersManager.isChannel(peerId)) {
+      return this.apiManager.invokeApi('channels.getMessages', {
+        channel: this.appChatsManager.getChannelInput(peerId.toChatId()),
+        id: [{_: 'inputMessageID', id: getServerMessageId(mid)}]
+      }).then((result) => {
+        this.saveApiResult(result as MessagesMessages.messagesChannelMessages);
+        return this.getMessageByPeer(peerId, mid) as MyMessage;
+      }, (error: ApiError) => {
+        // * it can refuse the channel, as a history read does
+        error.historyOf = {peerId};
+        throw error;
+      });
     } else {
       let map = this.needSingleMessages.get(peerId);
       if(!map) {

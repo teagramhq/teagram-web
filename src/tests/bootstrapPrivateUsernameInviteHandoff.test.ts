@@ -544,4 +544,75 @@ describe('bootstrap private username invite account handoff', () => {
       vi.useRealTimers();
     }
   });
+
+  // * nothing of the app is there yet to tell of a link the start holds past its 15 seconds
+  it.each([
+    ['a signed-in user', '1', ['An error occurred. Please try again later.']],
+    // * signing in takes their own time
+    ['a visitor who is not signed in', '0', []]
+  ])('tells %s of a private post link held by a stalled configuration fetch', async(_, accounts, told) => {
+    const importApp = vi.fn();
+    let configure: (config: undefined) => void;
+    vi.useFakeTimers();
+    vi.doMock('../index', () => {
+      importApp();
+      return {};
+    });
+    handoffMocks.fetchConfig.mockImplementation(() => new Promise((resolve) => configure = resolve));
+    localStorage.setItem('number_of_accounts', accounts);
+    history.replaceState(history.state, '', '/#~QwEqAg');
+    const shown = () => [...document.querySelectorAll('.toast')].map((toast) => toast.textContent);
+
+    try {
+      const {startBootstrap} = await import('@/bootstrap');
+      let started = false;
+      void startBootstrap().then(() => started = true);
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(shown()).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(shown()).toEqual(told);
+      expect(location.hash).toBe('#~QwEqAg');
+
+      await vi.advanceTimersByTimeAsync(20_000);
+      configure(undefined);
+      await vi.waitFor(() => expect(started).toBe(true), {timeout: 30_000});
+
+      expect(importApp).toHaveBeenCalledOnce();
+      expect(location.hash).toBe('#~QwEqAg');
+      // * -1 is a link already told of, which the app leaves alone
+      if(told.length) expect((globalThis as any).__TEAGRAM_LINK_ASKED_AT__).toBe(-1);
+      expect(document.body.textContent).not.toContain('Could not start');
+    } finally {
+      delete (globalThis as any).__TEAGRAM_LINK_ASKED_AT__;
+      vi.useRealTimers();
+    }
+  });
+
+  // * a post link without a host routes nowhere else, so the router for those that do is not asked for
+  it.each([
+    ['stalls', () => new Promise<never>(() => {})],
+    ['fails to load', async(): Promise<never> => { throw new TypeError('Failed to fetch dynamically imported module'); }]
+  ])('starts the app with a checked private post link when the server router %s', async(_, load) => {
+    const fragment = '#~QwEqAg';
+    const importApp = vi.fn();
+    vi.doMock('@lib/crossServerFragmentBoot', load);
+    vi.doMock('../index', () => {
+      importApp();
+      return {};
+    });
+    history.replaceState(history.state, '', '/' + fragment);
+
+    try {
+      const {startBootstrap} = await import('@/bootstrap');
+      await startBootstrap();
+
+      expect(importApp).toHaveBeenCalledOnce();
+      expect(location.hash).toBe(fragment);
+      expect(document.body.textContent).not.toContain('Could not start');
+    } finally {
+      delete (globalThis as any).__TEAGRAM_LINK_ASKED_AT__;
+      vi.doUnmock('@lib/crossServerFragmentBoot');
+    }
+  }, 20_000);
 });

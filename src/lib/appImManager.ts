@@ -2015,6 +2015,8 @@ export class AppImManager extends EventListenerBase<{
     const runtime = globalThis as {__TEAGRAM_LINK_ASKED_AT__?: number};
     const opened = address && runtime.__TEAGRAM_LINK_ASKED_AT__;
     if(address) delete runtime.__TEAGRAM_LINK_ASKED_AT__;
+    // * the start has already said that this post is late: nothing more is to be said or opened
+    if(opened < 0 && address.startsWith('#~Q')) return load.then(noop, noop);
     // * an earlier load of the same link hands its time on
     const askedAt = this.linkAskedAt || opened || Date.now();
     const left = () => outdated || isSessionLeaving(session) || this.chat !== chat || change() !== was;
@@ -2320,7 +2322,7 @@ export class AppImManager extends EventListenerBase<{
     // handle t.me/username/thread or t.me/username/messageId
     if(lastMsgId && !threadId) {
       if(isForum) {
-        const message = await managers.appMessagesManager.reloadMessage(peerId, lastMsgId);
+        const message = await managers.appMessagesManager.reloadMessage(peerId, lastMsgId, false, options.fresh);
         if(message) {
           threadId = options.threadId = getMessageThreadId(message, {isForum});
         } else {
@@ -2328,7 +2330,7 @@ export class AppImManager extends EventListenerBase<{
           lastMsgId = options.lastMsgId = undefined;
         }
       } else if(isBotforum) {
-        const topic = await managers.dialogsStorage.getForumTopicById(peerId, lastMsgId);
+        const topic = await managers.dialogsStorage.getForumTopicById(peerId, lastMsgId, options.fresh);
         if(topic) {
           threadId = options.threadId = lastMsgId;
           lastMsgId = options.lastMsgId = undefined;
@@ -2385,14 +2387,14 @@ export class AppImManager extends EventListenerBase<{
     peerId: PeerId,
     lastMsgId: number,
     threadId: number
-  } & Pick<ChatSetPeerOptions, 'stack' | 'wholeAlbum'>) {
+  } & Pick<ChatSetPeerOptions, 'stack' | 'wholeAlbum' | 'fresh'>) {
     const managers = bindManagersToSession(this.managers);
     if(await managers.appChatsManager.isForum(options.peerId.toChatId()) || await managers.appPeersManager.isBotforum(options.peerId)) {
-      await managers.dialogsStorage.getForumTopicOrReload(options.peerId, options.threadId);
+      await managers.dialogsStorage.getForumTopicOrReload(options.peerId, options.threadId, options.fresh);
       return this.setInnerPeer(options);
     }
 
-    return managers.appMessagesManager.reloadMessage(options.peerId, options.threadId).then(async(message) => {
+    return managers.appMessagesManager.reloadMessage(options.peerId, options.threadId, false, options.fresh).then(async(message) => {
       if(!message) {
         options.lastMsgId = undefined;
       }

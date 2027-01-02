@@ -119,19 +119,23 @@ function abandon(opening: Opening, from: Opening['moving']) {
     undefined);
 }
 
-const ask = <T>(request: Promise<T>) => request.catch((error: ApiError): never => {
-  throw REFUSALS.has(error?.type) ? REFUSED : error;
-});
+// * a request made for this link, and not sent once its opening is over: nobody would hear the answer
+const ask = <T>(opening: Opening, send: () => Promise<T>) => opening.over ?
+  Promise.reject(CANCELLED) :
+  send().catch((error: ApiError): never => {
+    throw REFUSALS.has(error?.type) ? REFUSED : error;
+  });
 
 // * this opening's own read of the post, never one already waiting out its retries
-const readPost = (managers: AppManagers, peerId: PeerId, offsetId: number) =>
-  ask(managers.appMessagesManager.requestHistory({peerId, offsetId, limit: 1, fresh: true}));
+const readPost = (managers: AppManagers, opening: Opening, offsetId: number) =>
+  ask(opening, () => managers.appMessagesManager.requestHistory({peerId: opening.peerId, offsetId, limit: 1, fresh: true}));
 
 /**
  * A channel the client does not hold is asked for without its access hash, which refuses a member
  * too. A member's hash comes with their chats, so only the server's list without it is a refusal.
  */
 async function findListedChat(managers: AppManagers, chatId: ChatId, opening: Opening) {
+  if(opening.over) throw CANCELLED;
   let listed = false, failure: unknown;
   const listing = listServerChats(managers).then(() => {
     listed = true;
@@ -158,12 +162,12 @@ async function findChat(managers: AppManagers, chatId: ChatId, opening: Opening)
   if(chat) {
     // * the user may have been let back in
     if(chat._ !== 'channelForbidden') return chat;
-    await ask(managers.appChatsManager.getChannels([chatId]));
+    await ask(opening, () => managers.appChatsManager.getChannels([chatId]));
     return managers.appChatsManager.getChat(chatId);
   }
 
   try {
-    await ask(managers.appChatsManager.resolveChannel(chatId, true));
+    await ask(opening, () => managers.appChatsManager.resolveChannel(chatId, true));
   } catch(error) {
     if(error !== REFUSED) throw error;
   }
@@ -209,7 +213,7 @@ async function open(
 
   // * the comments are read by the server for every opening, and live in the discussion group
   if(appCommentId !== undefined && appThreadId === undefined) {
-    const message = await ask(managers.appMessagesManager.getDiscussionMessage(opening.peerId, mid, false, 0, true));
+    const message = await ask(opening, () => managers.appMessagesManager.getDiscussionMessage(opening.peerId, mid, false, 0, true));
     if(!message) throw new Error('The post has no comments to show');
     const group = await managers.appChatsManager.getChat(message.peerId.toChatId());
     opening.peerId = message.peerId;
@@ -220,7 +224,7 @@ async function open(
   // * is cached around it says nothing about who may read it now
   const held = chat._ !== 'channelForbidden' && await managers.appMessagesManager.getMessageByPeer(opening.peerId, mid);
   if(!held) {
-    await readPost(managers, opening.peerId, mid);
+    await readPost(managers, opening, mid);
   }
 
   // * the read can have brought the channel itself where only its forbidden form was held, and the app
@@ -315,6 +319,8 @@ export async function openPrivatePostLinkOrThrow(link: InternalLink.InternalLink
       if(opening.over || target.peer?._ === 'user') return;
       // * for a post that is not there the chat goes to a neighbour of it, or nowhere
       const {chat} = appImManager;
+      // * the app takes a post that is gone for a topic: one that is there has only lost its first message
+      if(!target.lastMsgId && await managers.dialogsStorage.getForumTopic(chat.peerId, target.threadId)) return;
       const shown = target.lastMsgId && await chat.bubbles.getMountedBubble(makeFullMid(chat.peerId, target.lastMsgId));
       if(!shown) throw MISSING;
     }, (error: ApiError) => {
@@ -376,8 +382,18 @@ export async function openPrivatePostLinkOrThrow(link: InternalLink.InternalLink
   }
 }
 
+/** Takes a link's fragment out of the address bar, and out of what a linked server's tab holds of it. */
+export function retireFragment(fragment: string) {
+  history.replaceState(history.state, '', `${location.pathname}${location.search}`);
+  appNavigationController.overrideHash('');
+  (globalThis as {__TEAGRAM_CLEAR_CROSS_SERVER_PROFILE_FRAGMENT__?: (fragment: string) => void})
+  .__TEAGRAM_CLEAR_CROSS_SERVER_PROFILE_FRAGMENT__?.(fragment);
+}
+
 // For a click, where nobody else reports a failure.
 export function openPrivatePostLink(link: InternalLink.InternalLinkPrivatePost) {
+  // * a private post's link still in the address gives way to this one: a reload would open it again
+  if(/^#~[QY][w-z0-9_-]/.test(location.hash)) retireFragment(location.hash);
   return openPrivatePostLinkOrThrow(link).catch((error) => {
     if(error === CANCELLED) return;
     log.error('opening a private post link failed', error);

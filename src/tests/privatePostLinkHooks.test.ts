@@ -450,6 +450,19 @@ describe('a private post link whose code is still loading', () => {
       });
     });
 
+    it('does and says nothing for a link the start has already told of', async() => {
+      (globalThis as any).__TEAGRAM_LINK_ASKED_AT__ = -1;
+      ask();
+      start();
+      load.resolve(code);
+      await vi.advanceTimersByTimeAsync(20_000);
+
+      expect(open).not.toHaveBeenCalled();
+      expect(mocks.toastNew).not.toHaveBeenCalled();
+      expect(location.hash).toBe(fragment);
+      expect((globalThis as any).__TEAGRAM_LINK_ASKED_AT__).toBeUndefined();
+    });
+
     it('speaks for the newer of two links alone', async() => {
       ask();
       await vi.advanceTimersByTimeAsync(5_000);

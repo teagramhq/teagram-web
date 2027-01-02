@@ -299,8 +299,27 @@ const timePrivatePost = () => {
   // * 0: a sign-in card has been up, and the app times what waits behind it
   if(!isPrivatePost(hash) || askedAt === 0 || askedAt && hash === timedPost) return;
   timedPost = hash;
-  linkClock.__TEAGRAM_LINK_ASKED_AT__ = Date.now();
+  const now = linkClock.__TEAGRAM_LINK_ASKED_AT__ = Date.now();
+  setTimeout(tellLatePost, 15000, hash, now);
 };
+
+// * the app has not taken the link, so a post that is late is told of here, and -1 has the app leave it alone.
+// * Not over a server card, which says what it waits for, nor to a visitor who has yet to sign in
+function tellLatePost(link: string, askedAt: number) {
+  if(linkClock.__TEAGRAM_LINK_ASKED_AT__ !== askedAt || location.hash !== link || serverCard || !hasSignedInAccount('')) return;
+  linkClock.__TEAGRAM_LINK_ASKED_AT__ = -1;
+  // before the language pack, as the other failures of the start are
+  const toasts = document.createElement('div');
+  toasts.className = 'toasts-container';
+  toasts.setAttribute('role', 'alert');
+  const toast = document.createElement('div');
+  toast.className = 'toast is-visible';
+  toast.textContent = 'An error occurred. Please try again later.';
+  toasts.append(toast);
+  document.body.append(toasts);
+  setTimeout(() => toasts.remove(), 3000);
+}
+
 const openedLinkSinceStartup = () => linkOpened || getPrivateUsernameInviteCaptureCount() > capturesAtStart;
 
 // The sender of an invite holds it for this tab until a check of its server passes. A link opened
@@ -594,7 +613,8 @@ async function boot() {
     if(!kept) await clearIfCurrent(startupFragment, Promise.resolve(valid));
     // A rejected fragment never auto-connects to a saved custom server; the default server keeps its normal startup.
     // Rejected links follow the same configured or unconfigured startup as an empty hash.
-    if(valid && !deferredPrivateInviteAccountHandoff &&
+    // A private post without a host is Teagram's server's: it routes nowhere else, and is not to wait for the router
+    if(valid && !privatePost && !deferredPrivateInviteAccountHandoff &&
       (location.hash === startupFragment || capturedFragment === startupFragment)) {
       const {routeHostedStartupFragment} = await import('@lib/crossServerFragmentBoot');
       await routeHostedStartupFragment(startupFragment, DEFAULT_SERVER_HOST, (fragment) =>
