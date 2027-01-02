@@ -294,18 +294,29 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   const reportUnchanged = (error: unknown) => console.error('Could not change the server', error);
   const reportUnopened = (error: unknown) => console.error('Could not open the link', error);
 
+  // an invite without a host that is still held for server.teagram.io, which opens it. A reload
+  // would lose it
+  const holdsInviteFor = (host: string) =>
+    host === HOSTLESS_LINK_HOST && !!getCapturedPrivateUsernameInvite()?.startsWith('#~R');
+
   async function follow(choice: string) {
-    // the reload loses an invite held here, so it is told of, also when `choice` would open it
-    const held = getCapturedPrivateUsernameInvite();
-    const lost: [boolean?, string?] = choice === HOSTLESS_LINK_HOST && held?.startsWith('#~R') ? [false, held] : [];
+    const at = controller;
     try {
-      await dependencies.dropWaitingLink(choice, ...lost);
+      await dependencies.dropWaitingLink(choice);
     } catch(error) {
       reportUnreadLink(error);
       // whose link it is can't be told: it goes, so the reload hands that server nothing
       await dependencies.dropWaitingLink(choice, true, getCapturedPrivateUsernameInvite());
     }
-    await reloadOnceHandedOver();
+    if(!holdsInviteFor(choice)) {
+      await reloadOnceHandedOver();
+      return;
+    }
+    // something newer has taken over
+    if(controller !== at) return;
+    // the name was typed for another server
+    card.view.username = '';
+    await own(choice, {baseline: choice});
   }
 
   // A reload cuts off an invite that is still being handed from this page to its new tab, and one
@@ -835,8 +846,9 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       }
 
       // The previous server's worker still controls this page: only a reload drops it. Once: a page
-      // that was just reloaded goes on, as the app refuses such a worker itself
-      if(!options.resume && controlledByAnotherServer(profile.id)) {
+      // that was just reloaded goes on, as the app refuses such a worker itself. So does one that
+      // holds an invite for this server, whose app does not reload to drop the worker
+      if(!options.resume && !holdsInviteFor(host) && controlledByAnotherServer(profile.id)) {
         await reloadOnceHandedOver((unedited) => {
           if(!(submit && unedited ? storeUsernameToSubmit : storeUsernameDraft)(host, view.username)) return false;
           try {

@@ -2414,6 +2414,37 @@ describe('a link with server.teagram.io saved', () => {
     expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(OTHER);
   });
 
+  // the tab connects to web.teagram.io while another one saves server.teagram.io
+  it.each(['its first connection succeeds', 'its first connection fails', 'the invite arrives after the save', 'another server\'s worker controls the page'])(
+    'takes an invite without a host to it in this document when %s', async(when) => {
+      localStorage.setItem(SERVER_CHOICE_KEY, OWN);
+      if(when === 'another server\'s worker controls the page') {
+        const controller = {scriptURL: 'https://web.teagram.io/sw.js?__tg_server=default'};
+        Object.defineProperty(navigator, 'serviceWorker', {configurable: true, value: {controller}});
+      }
+      const first = later<ReturnType<typeof profile>>();
+      mocks.resolveServerProfile.mockReturnValueOnce(first.promise).mockImplementation(async(host: string) => profile(host));
+      const context = await setup();
+      await withRealDrop(context.dependencies);
+      const late = when === 'the invite arrives after the save';
+      if(!late) context.capture.capturePrivateUsernameInviteFragment(INVITE);
+      const connecting = context.card.own(OWN);
+      await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+
+      localStorage.setItem(SERVER_CHOICE_KEY, HOST);
+      localStorage.setItem(ACTIVE_SERVER_ID_KEY, ID);
+      if(late) context.capture.capturePrivateUsernameInviteFragment(INVITE);
+      else if(when === 'its first connection fails') first.reject(new Error('offline'));
+      else first.resolve(profile(OWN));
+      if(!late) await connecting;
+
+      await vi.waitFor(() => expect(context.dependencies.startApp).toHaveBeenCalledExactlyOnceWith(HOST, ID, expect.anything()));
+      expect(reload).not.toHaveBeenCalled();
+      expect(context.capture.getCapturedPrivateUsernameInvite()).toBe(INVITE);
+      expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(HOST);
+      expect(sessionStorage.getItem('teagram.server-link-refused.v1')).toBeNull();
+    });
+
   it.each([
     'chat.example',
     'server.teagram.io:443',
