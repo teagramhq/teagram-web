@@ -1,4 +1,4 @@
-import {DEFAULT_SERVER_HOST, normalizeServerHost} from '@config/serverHost';
+import {DEFAULT_SERVER_HOST, normalizeServerHost, opensHostlessChatLink} from '@config/serverHost';
 
 const VERSION = 1;
 export const DEFAULT_LINK_HOST = 'server.teagram.io';
@@ -326,19 +326,26 @@ function splitFields(data: Uint8Array, count: number) {
   return fields;
 }
 
-// True for a valid default-server code: it is hostless or names the exact default host.
-// Type-5 invite codes are validated and routed through the invite flow.
-export function isDispatchableFragment(fragment: string, isDefaultServer: boolean) {
+// True for a valid default-server code: it is hostless or names the exact default host, or it is a
+// hostless one and `serverHost` opens those. Type-5 invite codes are validated and routed through the
+// invite flow.
+export function isDispatchableFragment(fragment: string, isDefaultServer: boolean, serverHost?: string) {
   try {
     const link = decodeFragmentLink(fragment);
-    return (!link.host || link.host === DEFAULT_SERVER_HOST) && link.type !== 5 && isDefaultServer;
+    return link.type !== 5 && (opensHostlessChatLink(link, serverHost) ||
+      (!link.host || link.host === DEFAULT_SERVER_HOST) && isDefaultServer);
   } catch(error) {
     if(error instanceof FragmentLinkError) return false;
     throw error;
   }
 }
 
-export async function dispatchDefaultServerFragmentLink(fragment: string, dispatch: (link: FragmentLink) => unknown, isDefaultServer: boolean) {
+export async function dispatchDefaultServerFragmentLink(
+  fragment: string,
+  dispatch: (link: FragmentLink) => unknown,
+  isDefaultServer: boolean,
+  serverHost?: string
+) {
   if(!fragment.startsWith('#~')) return false;
 
   let link: FragmentLink;
@@ -349,7 +356,8 @@ export async function dispatchDefaultServerFragmentLink(fragment: string, dispat
     throw error;
   }
 
-  if((link.host && link.host !== DEFAULT_SERVER_HOST) || !isDefaultServer) return true;
+  if(link.host && link.host !== DEFAULT_SERVER_HOST) return true;
+  if(!isDefaultServer && !opensHostlessChatLink(link, serverHost)) return true;
   await dispatch(link);
   return true;
 }

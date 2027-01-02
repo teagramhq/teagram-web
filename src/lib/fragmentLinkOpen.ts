@@ -6,7 +6,7 @@ import appImManager from '@lib/appImManager';
 import rootScope from '@lib/rootScope';
 import {decodeFragmentLink, dispatchDefaultServerFragmentLink, encodeBase64Url, resolvePrivateUsernameV1InviteSecret, restorePrivateUsernameV1InviteSecretForRetry, toHex, type FragmentLink, type InviteSecret} from '@lib/fragmentLink';
 import {isPrivateUsernameV1InviteFragment, restorePrivateUsernameV1InviteFragment, takePrivateUsernameV1InviteFragment} from '@/pages/privateUsernameInvite';
-import {DEFAULT_SERVER_HOST} from '@config/serverHost';
+import {DEFAULT_SERVER_HOST, opensHostlessInvite} from '@config/serverHost';
 import {getActiveServerHost} from '@config/serverContext';
 import appNavigationController from '@components/appNavigationController';
 import {toAppMessageId} from '@lib/privatePostLinkIds';
@@ -110,9 +110,12 @@ export async function openFragmentLink(fragment: string, isDefaultServer: boolea
       log.error('fragment route decoding failed', error);
       return;
     }
-    if(link.type === 5 && link.host && link.host === getActiveServerHost()) return processFragmentLink(link, fragment);
+    if(link.type === 5 && (link.host ? link.host === getActiveServerHost() : opensHostlessInvite(link.host, getActiveServerHost()))) {
+      return processFragmentLink(link, fragment);
+    }
   }
-  return dispatchDefaultServerFragmentLink(fragment, (link) => processFragmentLink(link, fragment), isDefaultServer);
+  const dispatch = (link: FragmentLink) => processFragmentLink(link, fragment);
+  return dispatchDefaultServerFragmentLink(fragment, dispatch, isDefaultServer, getActiveServerHost());
 }
 
 export type FragmentRouteHost = {
@@ -134,8 +137,11 @@ export function routeFragmentHash(
 ) {
   if(host.routeId !== routeId) return;
   host.pending = undefined;
+  // an invite for the connected server waits, signed out, for the sign-in card
+  let invitedHere = isDefaultServer;
   try {
     const link = decodeFragmentLink(fragment);
+    invitedHere ||= opensHostlessInvite(link.host, getActiveServerHost());
     if(link.host && link.host !== DEFAULT_SERVER_HOST && (link.type !== 5 || isDefaultServer || link.host !== getActiveServerHost())) {
       const route = (globalThis as FragmentLinkRuntime).__TEAGRAM_ROUTE_CROSS_SERVER_FRAGMENT__;
       void (route?.(fragment) || Promise.resolve(false)).catch(reportFailure);
@@ -145,7 +151,7 @@ export function routeFragmentHash(
     log.error('fragment route decoding failed', error);
     return;
   }
-  if(isDefaultServer && isPrivateUsernameV1InviteFragment(fragment) && !rootScope.myId) {
+  if(invitedHere && isPrivateUsernameV1InviteFragment(fragment) && !rootScope.myId) {
     restorePrivateUsernameV1InviteFragment(fragment);
     if(location.hash === fragment) appNavigationController.overrideHash('');
     if(host.routeId === routeId) host.routeId = undefined;

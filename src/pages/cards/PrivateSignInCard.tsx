@@ -12,6 +12,7 @@ import {getServerSelectionAction, SERVER_REGISTER_AFTER_SELECTION_KEY, SERVER_RE
 import {isCarriedInput, isUsernameUnread, takeUsernameDraft, takeUsernameToSubmit} from '@helpers/serverUsername';
 import {getActiveServerHost, getActiveTurnstileSiteKey, getRuntimeServerId, isActiveGuestSignUpEnabled, isAutoGuestEnabled} from '@config/serverContext';
 import {DEFAULT_SERVER_HOST, DEMO_SERVER_HOST} from '@config/serverSelection';
+import {opensHostlessInvite} from '@config/serverHost';
 import IS_TOUCH_SUPPORTED from '@environment/touchSupport';
 import cancelEvent from '@helpers/dom/cancelEvent';
 import classNames from '@helpers/string/classNames';
@@ -40,6 +41,7 @@ import {
   isPrivateUsernameRateLimitError,
   isV1PrivateUsernameInvite,
   parsePrivateUsernameInvite,
+  parsePrivateUsernameInviteFragment,
   parsePrivateUsernameInviteSecret
 } from '@/pages/privateUsernameAuth';
 import type {PrivateUsernameRegistration, PrivateUsernameRegistrationMode} from '@/pages/privateUsernameAuth';
@@ -566,7 +568,8 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
             showError('inviteHostMismatch', registrationInviteHost);
             return;
           }
-          if(!registrationInviteHost && getRuntimeServerId() !== 'default') {
+          if(!registrationInviteHost && getRuntimeServerId() !== 'default' &&
+            !opensHostlessInvite(registrationInviteHost, getActiveServerHost())) {
             showError('invalidInvite');
             return;
           }
@@ -948,12 +951,17 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
         if(!fragmentLinks) return;
         secret = fragmentLinks.decodeV1InviteSecret(fragment);
       } else {
-        const parsedInvite = await parsePrivateUsernameInvite(fragment);
+        const parsedInvite = await parsePrivateUsernameInviteFragment(fragment);
         if(request !== v1InviteDecodeRequest) return;
         pendingV1InviteFragment = undefined;
-        // refused where it was captured, with its own line
-        if(parsedInvite?.host === DEFAULT_SERVER_HOST && server && !server.locked) return;
-        if(!parsedInvite?.host || parsedInvite.host !== getActiveServerHost()) {
+        // refused where it was captured, with its own line: one that names web.teagram.io, and on
+        // server.teagram.io one that can't be read
+        const toldAtCapture = parsedInvite ? parsedInvite.host === DEFAULT_SERVER_HOST :
+          opensHostlessInvite(undefined, getActiveServerHost());
+        if(toldAtCapture && server && !server.locked) return;
+        const here = parsedInvite && (parsedInvite.host ? parsedInvite.host === getActiveServerHost() :
+          opensHostlessInvite(parsedInvite.host, getActiveServerHost()));
+        if(!here) {
           showError('invalidInvite');
           return;
         }
@@ -962,6 +970,8 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
       }
       if(request !== v1InviteDecodeRequest) return;
       if(!secret) return;
+      // on server.teagram.io, a link refused before this invite is over
+      if(opensHostlessInvite(inviteHost, getActiveServerHost())) setRefusedLink(undefined);
       // the newer action wins: what waits to be sent is not, as the invite opens "Create account"
       if(!registrationConfigLoaded || configuredRegistrationMode !== 'closed') takeBackSubmit?.();
 
