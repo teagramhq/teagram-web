@@ -202,7 +202,7 @@ import {createBootSignInCard} from '@/pages/bootSignInCard';
 const captureV1InviteSecret = () => {
   capturePrivateUsernameInviteSecretFromFragment();
 };
-import {chatLink, encodeFragmentLink} from '@/tests/helpers/fragmentLink';
+import {chatLink, encodeFragmentLink, inviteLink} from '@/tests/helpers/fragmentLink';
 import {
   SERVER_CHOICE_KEY,
   SERVER_LOGIN_USERNAME_KEY,
@@ -1189,6 +1189,22 @@ describe('private username sign-in card', () => {
     act();
 
     expect(document.body.textContent).not.toContain('Teagram.Server.LinkRefused');
+  });
+
+  it('takes the line about a refused link away for an invite without a host on server.teagram.io', async() => {
+    mocks.getAppConfig.mockResolvedValue({registration_mode: 'invite'});
+    vi.stubGlobal('__TEAGRAM_ACTIVE_SERVER_ID__', 'custom-' + 'a'.repeat(64));
+    (window as any).__TEAGRAM_ACTIVE_SERVER_HOST__ = 'server.teagram.io';
+    setServerSelectionAction(serverAction('server.teagram.io'));
+    mount();
+    await vi.waitFor(() => expect(button('Create account')).toBeDefined());
+
+    capturePrivateUsernameInviteFragment(inviteLink('web.teagram.io'));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Teagram.Server.LinkUnopened'));
+    capturePrivateUsernameInviteFragment(inviteLink());
+
+    await vi.waitFor(() => expect(inviteField()?.value).toMatch(/^b+$|^(bb)+$/));
+    expect(document.body.textContent).not.toContain('Teagram.Server.LinkUnopened');
   });
 
   it('keeps the line about a refused link on a form that an invite opens', async() => {

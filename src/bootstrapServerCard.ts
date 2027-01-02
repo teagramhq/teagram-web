@@ -294,19 +294,25 @@ export function createServerCard(dependencies: ServerCardDependencies) {
   const reportUnchanged = (error: unknown) => console.error('Could not change the server', error);
   const reportUnopened = (error: unknown) => console.error('Could not open the link', error);
 
-  // an invite without a host that is still held for server.teagram.io, which opens it. A reload
-  // would lose it
-  const holdsInviteFor = (host: string) =>
-    host === HOSTLESS_LINK_HOST && !!getCapturedPrivateUsernameInvite()?.startsWith('#~R');
+  // an invite still held that `host` opens, which a reload would lose: web.teagram.io one that is not
+  // on its way elsewhere, server.teagram.io one without a host
+  const holdsInviteFor = (host: string) => {
+    const invite = getCapturedPrivateUsernameInvite();
+    if(invite === undefined || isPrivateUsernameInviteForElsewhere(invite)) return false;
+    return host === DEFAULT_SERVER_HOST || host === HOSTLESS_LINK_HOST && invite.startsWith('#~R');
+  };
 
   async function follow(choice: string) {
     const at = controller;
-    try {
-      await dependencies.dropWaitingLink(choice);
-    } catch(error) {
-      reportUnreadLink(error);
-      // whose link it is can't be told: it goes, so the reload hands that server nothing
-      await dependencies.dropWaitingLink(choice, true, getCapturedPrivateUsernameInvite());
+    // a link for Teagram's server waits for web.teagram.io, and nothing is dropped for it
+    if(choice !== DEFAULT_SERVER_HOST) {
+      try {
+        await dependencies.dropWaitingLink(choice);
+      } catch(error) {
+        reportUnreadLink(error);
+        // whose link it is can't be told: it goes, so the reload hands that server nothing
+        await dependencies.dropWaitingLink(choice, true, getCapturedPrivateUsernameInvite());
+      }
     }
     if(!holdsInviteFor(choice)) {
       await reloadOnceHandedOver();

@@ -2414,36 +2414,125 @@ describe('a link with server.teagram.io saved', () => {
     expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(OTHER);
   });
 
-  // the tab connects to web.teagram.io while another one saves server.teagram.io
-  it.each(['its first connection succeeds', 'its first connection fails', 'the invite arrives after the save', 'another server\'s worker controls the page'])(
-    'takes an invite without a host to it in this document when %s', async(when) => {
-      localStorage.setItem(SERVER_CHOICE_KEY, OWN);
-      if(when === 'another server\'s worker controls the page') {
-        const controller = {scriptURL: 'https://web.teagram.io/sw.js?__tg_server=default'};
-        Object.defineProperty(navigator, 'serviceWorker', {configurable: true, value: {controller}});
-      }
+  // the tab connects to one name of Teagram's server while another tab saves the other one
+  describe.each([
+    {from: OWN, to: HOST, toId: ID, workerId: 'default'},
+    {from: HOST, to: OWN, toId: 'default', workerId: ID}
+  ])('from $from, with $to saved meanwhile', ({from, to, toId, workerId}) => {
+    // saved, with the previous server's worker in control of the page if asked for
+    function choose(host: string) {
+      localStorage.setItem(SERVER_CHOICE_KEY, host);
+      localStorage.setItem(ACTIVE_SERVER_ID_KEY, host === OWN ? 'default' : ID);
+    }
+
+    function keepWorker() {
+      const controller = {scriptURL: `https://web.teagram.io/sw.js?__tg_server=${workerId}`};
+      Object.defineProperty(navigator, 'serviceWorker', {configurable: true, value: {controller}});
+    }
+
+    async function connecting(atStartup?: Parameters<typeof setup>[0]) {
+      choose(from);
       const first = later<ReturnType<typeof profile>>();
       mocks.resolveServerProfile.mockReturnValueOnce(first.promise).mockImplementation(async(host: string) => profile(host));
-      const context = await setup();
+      const context = await setup(atStartup);
       await withRealDrop(context.dependencies);
-      const late = when === 'the invite arrives after the save';
-      if(!late) context.capture.capturePrivateUsernameInviteFragment(INVITE);
-      const connecting = context.card.own(OWN);
+      const attempt = context.card.own(from);
       await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+      return {...context, first, attempt};
+    }
 
-      localStorage.setItem(SERVER_CHOICE_KEY, HOST);
-      localStorage.setItem(ACTIVE_SERVER_ID_KEY, ID);
-      if(late) context.capture.capturePrivateUsernameInviteFragment(INVITE);
-      else if(when === 'its first connection fails') first.reject(new Error('offline'));
-      else first.resolve(profile(OWN));
-      if(!late) await connecting;
+    it.each([
+      ['its first connection succeeds', INVITE],
+      ['its first connection fails', INVITE],
+      ['the invite arrives after the save', INVITE],
+      ['the previous server\'s worker controls the page', INVITE]
+    ])('takes an invite without a host there in this document when %s', async(when, invite) => {
+      if(when === 'the previous server\'s worker controls the page') keepWorker();
+      const late = when === 'the invite arrives after the save';
+      const context = await connecting(late ? undefined : (capture) => { capture.capturePrivateUsernameInviteFragment(invite); });
 
-      await vi.waitFor(() => expect(context.dependencies.startApp).toHaveBeenCalledExactlyOnceWith(HOST, ID, expect.anything()));
+      choose(to);
+      if(late) context.capture.capturePrivateUsernameInviteFragment(invite);
+      else if(when === 'its first connection fails') context.first.reject(new Error('offline'));
+      else context.first.resolve(profile(from));
+      if(!late) await context.attempt;
+
+      await vi.waitFor(() => expect(context.dependencies.startApp).toHaveBeenCalledExactlyOnceWith(to, toId, expect.anything()));
       expect(reload).not.toHaveBeenCalled();
-      expect(context.capture.getCapturedPrivateUsernameInvite()).toBe(INVITE);
-      expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(HOST);
+      expect(context.capture.getCapturedPrivateUsernameInvite()).toBe(invite);
+      expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(to);
       expect(sessionStorage.getItem('teagram.server-link-refused.v1')).toBeNull();
     });
+
+    it('keeps a chat link without a host in the address across the reload', async() => {
+      const replaced = vi.spyOn(history, 'replaceState').mockImplementation(() => {});
+      (location as any).hash = chatLink();
+      const context = await connecting();
+
+      choose(to);
+      context.first.resolve(profile(from));
+      await context.attempt;
+
+      expect(reload).toHaveBeenCalledOnce();
+      expect(location.hash).toBe(chatLink());
+      expect(replaced).not.toHaveBeenCalled();
+      expect(sessionStorage.getItem('teagram.server-link-refused.v1')).toBeNull();
+    });
+  });
+
+  it('takes an invite naming web.teagram.io that arrives once web.teagram.io is saved', async() => {
+    const context = await saved();
+    const first = context.card.own(HOST);
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+    mocks.resolveServerProfile.mockImplementation(async(host: string) => profile(host));
+    localStorage.setItem(SERVER_CHOICE_KEY, OWN);
+    localStorage.setItem(ACTIVE_SERVER_ID_KEY, 'default');
+
+    context.capture.capturePrivateUsernameInviteFragment(inviteLink(OWN));
+
+    await vi.waitFor(() => expect(context.dependencies.startApp).toHaveBeenCalledExactlyOnceWith(OWN, 'default', expect.anything()));
+    expect(reload).not.toHaveBeenCalled();
+    expect(context.capture.getCapturedPrivateUsernameInvite()).toBe(inviteLink(OWN));
+    context.discovery.resolve(profile(HOST));
+    await first;
+  });
+
+  it.each([
+    'chat.example',
+    'server.teagram.io:443',
+    'server.teagram.io.example.org',
+    'notserver.teagram.io'
+  ])('drops a waiting chat link before %s, picked instead, is contacted', async(picked) => {
+    const context = await saved();
+    vi.spyOn(history, 'replaceState').mockImplementation(() => { (location as any).hash = ''; });
+    (location as any).hash = chatLink();
+    let addressAtDiscovery: string = 'not contacted';
+    let addressAtReload: string = 'not reloaded';
+    mocks.resolveServerProfile.mockImplementation(async(host: string) => {
+      if(host === HOST) return context.discovery.promise;
+      addressAtDiscovery = location.hash;
+      return profile(host);
+    });
+    // the app checks an invite to a chat only from the code it finds in the address, and that server's
+    // app loads on the reload
+    reload.mockImplementation(() => { addressAtReload = location.hash; });
+    void context.card.own(HOST);
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+    await context.card.linksRead();
+    expect(location.hash).toBe(chatLink());
+    press('Use another server');
+    await vi.waitFor(() => expect(hostField()?.closest('[hidden]')).toBeNull());
+
+    type(hostField(), picked);
+    press('Next');
+
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledOnce());
+    expect(localStorage.getItem(SERVER_CHOICE_KEY)).toBe(picked);
+    expect(addressAtDiscovery).toBe('');
+    expect(addressAtReload).toBe('');
+    expect(context.dependencies.startApp).not.toHaveBeenCalled();
+    expect(context.capture.getCapturedPrivateUsernameInvite()).toBeUndefined();
+  });
 
   it.each([
     'chat.example',

@@ -239,8 +239,9 @@ describe('a captured invite without a host, in the running app', () => {
     expect(refused.getRefusedServerLink(host, true)).toBeDefined();
   });
 
-  it('is refused on server.teagram.io when it cannot be read', async() => {
-    const {invites, refused} = await capture(OTHER_NAME, '#~RQ');
+  // cut short, with each prefix of a sign-up invite
+  it.each(['#~RQ', '#~ZQ'])('is refused on server.teagram.io when %s cannot be read', async(code) => {
+    const {invites, refused} = await capture(OTHER_NAME, code);
 
     await vi.waitFor(() => expect(refused.getRefusedServerLink(OTHER_NAME)).toBe('Teagram.Server.LinkUnopened'));
     expect(invites.getCapturedPrivateUsernameInvite()).toBeUndefined();

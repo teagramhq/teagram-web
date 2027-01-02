@@ -156,9 +156,10 @@ function refuseInviteNamingTeagram(fragment: string) {
   .catch((error) => console.error('Could not refuse the invite', error));
 }
 
-// one without a host that server.teagram.io takes is still refused there when it can't be read
+// One that can't be read is refused on server.teagram.io, with either prefix: `#~Z` then names no
+// host, which the check above lets pass
 function refuseUnreadableInvite(fragment: string) {
-  if(fragment.startsWith('#~Z') || !opensHostlessInvite(undefined, getActiveServerHost()) || !canChooseServer()) return;
+  if(!opensHostlessInvite(undefined, getActiveServerHost()) || !canChooseServer()) return;
   void refuseTakenInvite(fragment, () => isUnreadableLink(fragment))
   .catch((error) => console.error('Could not refuse the invite', error));
 }

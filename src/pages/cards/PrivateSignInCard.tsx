@@ -966,6 +966,8 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
       }
       if(request !== v1InviteDecodeRequest) return;
       if(!secret) return;
+      // on server.teagram.io, a link refused before this invite is over
+      if(opensHostlessInvite(inviteHost, getActiveServerHost())) setRefusedLink(undefined);
       // the newer action wins: what waits to be sent is not, as the invite opens "Create account"
       if(!registrationConfigLoaded || configuredRegistrationMode !== 'closed') takeBackSubmit?.();
 
