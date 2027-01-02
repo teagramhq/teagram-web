@@ -37,7 +37,7 @@ import {
   reservePrivateUsernameInvite,
   subscribeToCapturedPrivateUsernameInviteFragment
 } from '@helpers/capturePrivateUsernameInvite';
-import {getRefusedServerLink, isUnreadableLink, namesLinkHost, readLinkHost, refuseServerLink} from '@helpers/refusedServerLink';
+import {dismissRefusedServerLink, getRefusedServerLink, isUnreadableLink, namesLinkHost, readLinkHost, refuseServerLink} from '@helpers/refusedServerLink';
 import {
   cancelCarriedPress,
   storeUsernameDraft,
@@ -569,6 +569,12 @@ export function createServerCard(dependencies: ServerCardDependencies) {
     return key && {key, args: [bold(host)]};
   }
 
+  // a link that is opened after a refused one is the latest action: the line about that one is over
+  function dismissRefusedLine() {
+    dismissRefusedServerLink();
+    if(!card.view.gone) card.view.patch({refused: undefined});
+  }
+
   const otherServerLink = (): BootCardState['foot'] => addingAccount() ? undefined : 'Teagram.Server.UseAnother';
 
   // The choice, written under the lock. `keep` stores what has to survive the reload, before anything
@@ -796,7 +802,9 @@ export function createServerCard(dependencies: ServerCardDependencies) {
       const at = controller;
       linkPending = refuseLink(host).then((stays) => {
         // not when something newer has taken over, and one that waited since before is not a press
-        if(stays && opened && !unreadable && host === HOSTLESS_LINK_HOST && controller === at) take();
+        if(!stays || !opened || unreadable || host !== HOSTLESS_LINK_HOST || controller !== at) return;
+        dismissRefusedLine();
+        take();
       }).catch(reportUnreadLink);
     };
 
@@ -1333,7 +1341,9 @@ export function createServerCard(dependencies: ServerCardDependencies) {
         if(opened) cancelPressed();
         const at = controller;
         linkPending = refuseLink(saved || DEFAULT_SERVER_HOST).then((stays) => {
-          if(stays && !unreadable && saved === HOSTLESS_LINK_HOST && controller === at) teagram();
+          if(!stays || unreadable || saved !== HOSTLESS_LINK_HOST || controller !== at) return;
+          if(opened) dismissRefusedLine();
+          teagram();
         }).catch(reportUnreadLink);
         return;
       }

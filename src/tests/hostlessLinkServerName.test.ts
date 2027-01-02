@@ -200,6 +200,29 @@ describe('a link opened once the app runs on server.teagram.io', () => {
     expect(getRefusedServerLink(OTHER_NAME, true)).toBeUndefined();
   });
 
+  it.each(TYPES.filter((type) => type !== 5))('takes a refused link\'s line away when it is of type %s', async(type) => {
+    go(chatLink(OWN));
+    await vi.waitFor(() => expect(getRefusedServerLink(OTHER_NAME)).toBe('Teagram.Server.LinkUnopened'));
+
+    open(LINKS[type]());
+    window.dispatchEvent(new PopStateEvent('popstate'));
+
+    await vi.waitFor(() => expect(getRefusedServerLink(OTHER_NAME)).toBeUndefined());
+    expect(location.hash).toBe(LINKS[type]());
+  });
+
+  it('does not take away the line of a link refused after it', async() => {
+    const {isReadableFragment} = await import('@helpers/validateFragmentLink');
+    go(LINKS[2]());
+    open(chatLink(OWN));
+    window.dispatchEvent(new PopStateEvent('popstate'));
+
+    await vi.waitFor(() => expect(location.hash).toBe(''));
+    await isReadableFragment(LINKS[2]());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(getRefusedServerLink(OTHER_NAME, true)).toBe('Teagram.Server.LinkUnopened');
+  });
+
   it('is refused when it names web.teagram.io', async() => {
     go(chatLink(OWN));
 

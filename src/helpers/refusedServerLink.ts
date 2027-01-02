@@ -141,8 +141,11 @@ async function refuseOpenedLink(server: string, hash: string, latest: () => bool
   const unread = (error: unknown): undefined => void console.error('Could not read the opened link', error) as undefined;
   const host = namesLinkHost(hash) && await readLinkHost(hash).catch(unread);
   if(host && host !== DEFAULT_SERVER_HOST) return;
-  // the app's to open
-  if(server === HOSTLESS_LINK_HOST && await opensWithoutHost(hash, server)) return;
+  // the app's to open, and as the latest action it ends the line about one refused before
+  if(server === HOSTLESS_LINK_HOST && await opensWithoutHost(hash, server)) {
+    if(latest()) dismissRefusedServerLink();
+    return;
+  }
   const unreadable = await isUnreadableLink(hash);
   if(!latest()) return;
   // the app would otherwise put the code back in the address

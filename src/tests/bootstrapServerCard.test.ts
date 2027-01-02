@@ -2393,6 +2393,38 @@ describe('a link with server.teagram.io saved', () => {
   });
 
   it.each([
+    ['a chat link', () => openInAddressBar(chatLink())],
+    ['an invite', (context: Awaited<ReturnType<typeof saved>>) => context.capture.capturePrivateUsernameInviteFragment(INVITE)]
+  ])('takes the line about a refused link away for %s without a host opened next', async(_name, open) => {
+    const context = await saved();
+    vi.spyOn(history, 'replaceState').mockImplementation(() => {});
+    const connecting = context.card.own(HOST);
+    await vi.waitFor(() => expect(mocks.resolveServerProfile).toHaveBeenCalled());
+    openInAddressBar(chatLink(OWN));
+    await vi.waitFor(() => expect(root().textContent).toContain('This link couldn\'t be opened in this browser.'));
+    // as the drop leaves it: the stubbed address does not follow `history`
+    (location as any).hash = '';
+
+    open(context);
+
+    await expectKept(context, connecting);
+    expect(sessionStorage.getItem('teagram.server-link-refused.v1')).toBeNull();
+  });
+
+  it('takes that line away from the server field too', async() => {
+    const context = await saved();
+    vi.spyOn(history, 'replaceState').mockImplementation(() => {});
+    await context.card.change(HOST);
+    openInAddressBar(chatLink(OWN));
+    await vi.waitFor(() => expect(root().textContent).toContain('This link couldn\'t be opened in this browser.'));
+
+    openInAddressBar(chatLink());
+
+    await expectKept(context, Promise.resolve());
+    expect(sessionStorage.getItem('teagram.server-link-refused.v1')).toBeNull();
+  });
+
+  it.each([
     ['a chat link', chatLink(), false],
     ['an invite', INVITE, true]
   ])('drops %s without a host when another tab saves another server before the connection', async(_name, link, invite) => {

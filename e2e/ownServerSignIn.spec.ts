@@ -59,6 +59,9 @@ async function openWeb(page: Page, testInfo: TestInfo, options: MockOptions = {}
     exchanges: 0,
     sockets: [] as string[],
     requests: [] as string[],
+    // what each request carried, and each call of the app's as it stood before the mock answered it
+    carried: [] as string[],
+    calls: [] as string[],
     documents: 0,
     pageErrors: [] as string[]
   };
@@ -67,6 +70,8 @@ async function openWeb(page: Page, testInfo: TestInfo, options: MockOptions = {}
     const request = route.request();
     const url = new URL(request.url());
     seen.requests.push(request.url());
+    const body = request.postDataBuffer();
+    seen.carried.push(JSON.stringify(await request.allHeaders()), body?.toString('latin1') ?? '', body?.toString('hex') ?? '');
     if(url.origin === APP && url.pathname === '/teagram-config.json' && options.config) {
       await route.fulfill({json: options.config});
     } else if(url.origin === APP && url.pathname === '/src/index.ts' && options.appFails) {
@@ -115,7 +120,11 @@ async function openWeb(page: Page, testInfo: TestInfo, options: MockOptions = {}
     readSocket(socket, () => ++seen.exchanges, !!options.refuseExchanges);
   });
 
-  if(options.api) await page.addInitScript(mockApi, options.api);
+  if(options.api) {
+    // outside the page, so that no reload loses them
+    await page.exposeFunction('__recordCall', (call: string) => seen.calls.push(call));
+    await page.addInitScript(mockApi, options.api);
+  }
   if(options.storage) {
     await page.addInitScript((storage) => {
       if(sessionStorage.getItem('__seeded')) return;
@@ -150,6 +159,13 @@ function mockApi(api: {registrationMode: string, humanCheck?: boolean, held?: bo
       const invoke = proxy.invoke.bind(proxy);
       const calls: string[] = ((window as any).__calls = []);
       proxy.invoke = (type: string, payload: any, ...args: any[]) => {
+        // bytes as hex, which a secret sent that way would then read as
+        (window as any).__recordCall(JSON.stringify([type, payload], (_key, value) => {
+          if(typeof(value) === 'bigint') return String(value);
+          if(!ArrayBuffer.isView(value)) return value;
+          const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+          return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+        }));
         if(api.held && !(window as any).__answerCalls) return invoke(type, payload, ...args);
         if(type === 'manager' && payload?.name === 'apiManager') {
           if(payload.method === 'getAppConfig') return Promise.resolve({registration_mode: api.registrationMode});
@@ -809,7 +825,21 @@ for(const saved of [OTHER_HOST, ...LOOKALIKES, 'server.teagram.io']) {
       await page.waitForTimeout(3000);
       await expect(card(page).getByRole('textbox', {name: 'Invite link or code'})).toHaveCount(0);
       expect(await page.evaluate(() => !!(window as any).__teagramPrivateUsernameInvitePending)).toBe(false);
-      for(const place of [await storedPlaces(page), seen.requests.join('\n')]) {
+
+      // signing in sends the calls that could take the invite along, before and after a reload
+      const signIns = () => seen.calls.filter((call) => call.includes('auth.signIn')).length;
+      for(const document of [1, 2]) {
+        if(document === 2) {
+          await page.reload({waitUntil: 'domcontentloaded'});
+          await appTookOver(page);
+        }
+        await username(page).fill(USERNAME);
+        await next(page).click();
+        await expect.poll(signIns, {timeout: 90_000}).toBe(document);
+        await expect(card(page).getByRole('textbox', {name: 'Password'})).toBeVisible();
+      }
+
+      for(const place of [await storedPlaces(page), ...[seen.requests, seen.carried, seen.calls].map((list) => list.join('\n'))]) {
         expect(place).not.toContain(code);
         expect(place).not.toContain(INVITE_SECRET);
       }

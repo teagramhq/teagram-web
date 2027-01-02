@@ -41,6 +41,7 @@ import {
   isPrivateUsernameRateLimitError,
   isV1PrivateUsernameInvite,
   parsePrivateUsernameInvite,
+  parsePrivateUsernameInviteFragment,
   parsePrivateUsernameInviteSecret
 } from '@/pages/privateUsernameAuth';
 import type {PrivateUsernameRegistration, PrivateUsernameRegistrationMode} from '@/pages/privateUsernameAuth';
@@ -950,11 +951,14 @@ export default function PrivateSignInCard(props: {spec: Spec, overApp?: boolean}
         if(!fragmentLinks) return;
         secret = fragmentLinks.decodeV1InviteSecret(fragment);
       } else {
-        const parsedInvite = await parsePrivateUsernameInvite(fragment);
+        const parsedInvite = await parsePrivateUsernameInviteFragment(fragment);
         if(request !== v1InviteDecodeRequest) return;
         pendingV1InviteFragment = undefined;
-        // refused where it was captured, with its own line
-        if(parsedInvite?.host === DEFAULT_SERVER_HOST && server && !server.locked) return;
+        // refused where it was captured, with its own line: one that names web.teagram.io, and on
+        // server.teagram.io one that can't be read
+        const toldAtCapture = parsedInvite ? parsedInvite.host === DEFAULT_SERVER_HOST :
+          opensHostlessInvite(undefined, getActiveServerHost());
+        if(toldAtCapture && server && !server.locked) return;
         const here = parsedInvite && (parsedInvite.host ? parsedInvite.host === getActiveServerHost() :
           opensHostlessInvite(parsedInvite.host, getActiveServerHost()));
         if(!here) {
